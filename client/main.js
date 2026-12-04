@@ -1,0 +1,42 @@
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+let win;
+function createWindow() {
+  win = new BrowserWindow({
+    width: 980, height: 660, minWidth: 760, minHeight: 520,
+    frame: false, transparent: false, backgroundColor: '#2cc3c8',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
+  });
+  win.setMenuBarVisibility(false);
+  const ext = (u) => { if (/^https?:\/\//.test(u)) shell.openExternal(u); };
+  win.webContents.setWindowOpenHandler(({ url }) => { ext(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { e.preventDefault(); ext(url); });
+  win.loadFile('index.html');
+}
+
+ipcMain.handle('config', () => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); }
+  catch { return { serverUrl: 'ws://localhost:8080' }; }
+});
+ipcMain.on('win', (_e, what) => {
+  if (!win) return;
+  if (what === 'min') win.minimize();
+  else if (what === 'max') win.isMaximized() ? win.unmaximize() : win.maximize();
+  else if (what === 'close') win.close();
+  else if (what === 'flash') { if (!win.isFocused()) win.flashFrame(true); }
+});
+ipcMain.on('shake', () => {
+  if (!win || win.isMaximized()) return;
+  const [x, y] = win.getPosition();
+  const offs = [[-12, 4], [12, -4], [-10, -3], [10, 3], [-7, 2], [7, -2], [-3, 1], [0, 0]];
+  let i = 0;
+  const t = setInterval(() => {
+    if (!win || i >= offs.length) { clearInterval(t); if (win) win.setPosition(x, y); return; }
+    win.setPosition(x + offs[i][0], y + offs[i][1]); i++;
+  }, 45);
+});
+
+app.whenReady().then(createWindow);
+app.on('window-all-closed', () => app.quit());
