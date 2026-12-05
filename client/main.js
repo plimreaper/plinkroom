@@ -42,13 +42,21 @@ ipcMain.on('shake', () => {
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.on('install-update', () => autoUpdater.quitAndInstall());
 
+function say(text) { if (win && !win.isDestroyed()) win.webContents.send('update-status', text); }
+
 function setupUpdates() {
-  autoUpdater.on('update-downloaded', (info) => { if (win) win.webContents.send('update-ready', info.version); });
-  autoUpdater.on('error', () => {});
-  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  autoUpdater.autoDownload = true;
+  autoUpdater.on('checking-for-update', () => say('Checking for updates...'));
+  autoUpdater.on('update-available', (i) => say('Update ' + i.version + ' found, downloading...'));
+  autoUpdater.on('update-not-available', () => say('You are up to date.'));
+  autoUpdater.on('download-progress', (p) => say('Downloading update: ' + Math.round(p.percent) + '%'));
+  autoUpdater.on('update-downloaded', (info) => { say('Update ' + info.version + ' ready.'); if (win) win.webContents.send('update-ready', info.version); });
+  autoUpdater.on('error', (e) => say('Update problem: ' + String((e && e.message) || e).split('\n')[0].slice(0, 160)));
+  const check = () => autoUpdater.checkForUpdates().catch((e) => say('Update problem: ' + String((e && e.message) || e).split('\n')[0].slice(0, 160)));
+  ipcMain.on('check-update', () => { if (app.isPackaged) check(); else say('Updates only work in the installed app.'); });
   setTimeout(check, 4000);
   setInterval(check, 4 * 60 * 60 * 1000);
 }
 
-app.whenReady().then(() => { createWindow(); if (app.isPackaged) setupUpdates(); });
+app.whenReady().then(() => { createWindow(); setupUpdates(); });
 app.on('window-all-closed', () => app.quit());

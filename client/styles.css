@@ -132,4 +132,6 @@ a .emb{cursor:pointer}
 .sw{width:24px;height:24px;min-height:24px;padding:0;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,30,60,.5)}
 .sw.on{box-shadow:0 0 0 2px var(--ink)}
 button.on{outline:2px solid var(--ink)}
+#updstatus{font-size:11px;color:var(--ink2);-webkit-app-region:no-drag;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chk{-webkit-app-region:no-drag;min-height:26px;font-size:12px}
 [hidden]{display:none!important}

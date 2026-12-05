@@ -5,5 +5,7 @@ contextBridge.exposeInMainWorld('plink', {
   shake: () => ipcRenderer.send('shake'),
   version: () => ipcRenderer.invoke('version'),
   onUpdate: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
+  onUpdateStatus: (cb) => ipcRenderer.on('update-status', (_e, t) => cb(t)),
+  checkUpdate: () => ipcRenderer.send('check-update'),
   installUpdate: () => ipcRenderer.send('install-update')
 });

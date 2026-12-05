@@ -269,6 +269,8 @@ function mediaEl(md){
     try { const v = await window.plink.version(); $('#title').textContent = 'Plinkroom ' + v; } catch {}
     window.plink.onUpdate((v) => { $('#upd').hidden = false; $('#upd').textContent = 'Update ' + v + ' ready: restart'; });
     $('#upd').addEventListener('click', () => window.plink.installUpdate());
+    window.plink.onUpdateStatus((t) => { $('#updstatus').textContent = t; });
+    $('#chk').addEventListener('click', () => { $('#updstatus').textContent = 'Checking...'; window.plink.checkUpdate(); });
     let cfg = {}; try { cfg = await window.plink.config(); } catch {}
     $('#server').value = store.get('plinkroom-server', cfg.serverUrl || 'ws://localhost:8080');
   }
