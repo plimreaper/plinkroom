@@ -182,6 +182,49 @@ function mediaEl(md){
       sendJ({ t: 'chat', text: '', media });
     } catch { addSys('Could not read that file.'); }
   }
+
+  // ---- drawing pad ----
+  const COLORS = ['#000000', '#e23a22', '#ff9a1f', '#f5d000', '#22b45a', '#1a8fe0', '#7a3fd0', '#ff6fb0', '#8a5a2b', '#ffffff'];
+  const pad = { color: '#000000', erasing: false, undo: [], drawing: false, last: null };
+  function padCtx() { return $('#pad').getContext('2d'); }
+  function padClear() { const c = padCtx(); c.fillStyle = '#fff'; c.fillRect(0, 0, 480, 320); }
+  function padSnap() { pad.undo.push(padCtx().getImageData(0, 0, 480, 320)); if (pad.undo.length > 25) pad.undo.shift(); }
+  function padPos(e) { const r = $('#pad').getBoundingClientRect(); return { x: (e.clientX - r.left) * 480 / r.width, y: (e.clientY - r.top) * 320 / r.height }; }
+  function padLine(a, b) {
+    const c = padCtx(); c.strokeStyle = pad.erasing ? '#fff' : pad.color; c.lineWidth = +$('#brush').value * (pad.erasing ? 1.6 : 1);
+    c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x + 0.01, b.y); c.stroke();
+  }
+  function openPad() { padClear(); pad.undo = []; $('#draw').hidden = false; }
+  function closePad() { $('#draw').hidden = true; }
+  function sendDrawing() {
+    const cv = $('#pad');
+    let src = cv.toDataURL('image/png');
+    if (src.length > 1300000) src = cv.toDataURL('image/jpeg', 0.8);
+    const media = { kind: 'image', src };
+    addMsg(true, me.name, '', media); sfx.send();
+    sendJ({ t: 'chat', text: '', media });
+    closePad();
+  }
+  function initPad() {
+    const sw = $('#swatches');
+    COLORS.forEach((col, i) => {
+      const b = el('button', 'sw' + (i === 0 ? ' on' : '')); b.type = 'button'; b.style.background = col; b.setAttribute('aria-label', 'Colour ' + col);
+      b.addEventListener('click', () => { pad.color = col; pad.erasing = false; $('#eraser').classList.remove('on'); sw.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); });
+      sw.appendChild(b);
+    });
+    const cv = $('#pad');
+    cv.addEventListener('pointerdown', (e) => { e.preventDefault(); cv.setPointerCapture(e.pointerId); padSnap(); pad.drawing = true; pad.last = padPos(e); padLine(pad.last, pad.last); });
+    cv.addEventListener('pointermove', (e) => { if (!pad.drawing) return; const p = padPos(e); padLine(pad.last, p); pad.last = p; });
+    const end = () => { pad.drawing = false; };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    $('#eraser').addEventListener('click', function () { pad.erasing = !pad.erasing; this.classList.toggle('on', pad.erasing); });
+    $('#undo').addEventListener('click', () => { const s = pad.undo.pop(); if (s) padCtx().putImageData(s, 0, 0); });
+    $('#clear').addEventListener('click', () => { padSnap(); padClear(); });
+    $('#drawbtn').addEventListener('click', openPad);
+    $('#drawcancel').addEventListener('click', closePad);
+    $('#drawsend').addEventListener('click', sendDrawing);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#draw').hidden) closePad(); });
+  }
   function send(e) {
     if (e) e.preventDefault();
     const box = $('#text'), t = box.value.trim(); if (!t) return;
@@ -208,6 +251,7 @@ function mediaEl(md){
     $('#compose').addEventListener('submit', send);
     $('#text').addEventListener('input', onInput);
     $('#text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    initPad();
     $('#attach').addEventListener('click', () => $('#file').click());
     $('#file').addEventListener('change', function () { const f = this.files[0]; this.value = ''; attach(f); });
     $('#nudge').addEventListener('click', () => { sendJ({ t: 'nudge' }); addSys('You sent a nudge!'); shake(); sfx.nudge(); });
