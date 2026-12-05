@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws: wss:; img-src 'self' data: https: blob:; media-src 'self' data: https: blob:">
+<title>Plinkroom</title>
+<link rel="stylesheet" href="styles.css">
+<style>[hidden]{display:none!important}</style>
+</head>
+<body>
+<div id="art" aria-hidden="true"></div>
+<div id="app">
+  <div class="bar glass">
+    <div class="orb" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 48 48"><circle cx="16" cy="15" r="6" fill="#8fd65a" stroke="#fff" stroke-width="1.5"/><path d="M5 37c0-8 5-12 11-12s11 4 11 12z" fill="#8fd65a" stroke="#fff" stroke-width="1.5"/><circle cx="31" cy="13" r="8" fill="#d6ecff" stroke="#fff" stroke-width="1.5"/><path d="M15 42c0-10 7-16 16-16s16 6 16 16z" fill="#d6ecff" stroke="#fff" stroke-width="1.5"/></svg></div>
+    <h1 id="title">Plinkroom</h1>
+    <span id="updstatus" aria-live="polite"></span>
+    <button id="chk" type="button">Check for updates</button>
+    <button id="upd" type="button" hidden>Update ready: restart</button>
+    <label class="sel" for="theme">Look
+      <select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option></select>
+    </label>
+    <div class="wc"><button id="wmin" aria-label="Minimize">&#8211;</button><button id="wmax" aria-label="Maximize">&#9633;</button><button id="wclose" class="x" aria-label="Close">&#10005;</button></div>
+  </div>
+
+  <form id="signin" class="glass" autocomplete="off">
+    <h2>Sign in to Plinkroom</h2>
+    <label for="name">Username<input id="name" type="text" maxlength="20" placeholder="your name"></label>
+    <label for="mood">Status message<input id="mood" type="text" maxlength="40" placeholder="what are you up to?"></label>
+    <label for="status">Status<select id="status"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
+    <button class="go" type="submit">Sign in</button>
+    <div id="signerr" role="alert"></div>
+    <details><summary>Server address</summary><div id="serverbox"><input id="server" type="text" aria-label="Server address"></div></details>
+  </form>
+
+  <section id="chat" hidden>
+    <aside id="side">
+      <div id="me" class="glass"><div class="orb" aria-hidden="true"></div><div><b id="myname"></b><span class="m" id="mymood"></span></div></div>
+      <div id="buddies" class="glass" aria-label="Online"></div>
+      <div class="glass" style="padding:10px;display:flex;flex-direction:column;gap:8px">
+        <label class="sel" for="mystatus">Status <select id="mystatus"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
+        <label class="sel" for="snd"><input id="snd" type="checkbox" checked> Sound</label>
+      </div>
+    </aside>
+    <div id="main">
+      <div id="callbar" class="glass" hidden>
+        <span id="calltxt"></span><span id="calltime"></span>
+        <span class="grow"></span>
+        <button id="callaccept" type="button" class="go" hidden>Accept</button>
+        <button id="callmute" type="button" hidden>Mute</button>
+        <button id="callend" type="button" class="hang">Hang up</button>
+      </div>
+      <audio id="remote" autoplay></audio>
+      <div id="msgs" class="glass" role="log" aria-live="polite"></div>
+      <div id="typing" aria-live="polite"></div>
+      <div id="conn" aria-live="polite"></div>
+      <div id="tools" class="glass">
+        <div class="row"><button id="nudge" type="button">Nudge</button><button id="attach" type="button">Photo / video</button><button id="drawbtn" type="button">Draw</button><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm" hidden><div id="emo"></div></div>
+        <form id="compose" autocomplete="off"><label class="sr" for="text">Message</label><textarea id="text" maxlength="500" placeholder="Type a message... (Enter to send)"></textarea><button class="go" type="submit">Send</button></form>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="draw" class="drawwrap" hidden>
+  <div class="glass drawpanel" role="dialog" aria-label="Draw a picture">
+    <div class="drawtitle">Draw a picture</div>
+    <canvas id="pad" width="480" height="320"></canvas>
+    <div class="row" id="drawtools">
+      <div id="swatches"></div>
+      <label class="sel" for="brush">Brush <select id="brush"><option value="2">Thin</option><option value="5" selected>Medium</option><option value="12">Thick</option><option value="24">Fat</option></select></label>
+      <button id="eraser" type="button">Eraser</button>
+      <button id="fillbtn" type="button">Fill</button>
+      <button id="undo" type="button">Undo</button>
+      <button id="clear" type="button">Clear</button>
+    </div>
+    <div class="row" style="justify-content:flex-end">
+      <button id="drawcancel" type="button">Cancel</button>
+      <button id="drawsend" type="button" class="go">Send drawing</button>
+    </div>
+  </div>
+</div>
+<script src="art.js"></script>
+<script src="renderer.js"></script>
+</body></html>
