@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 
@@ -38,5 +39,16 @@ ipcMain.on('shake', () => {
   }, 45);
 });
 
-app.whenReady().then(createWindow);
+ipcMain.handle('version', () => app.getVersion());
+ipcMain.on('install-update', () => autoUpdater.quitAndInstall());
+
+function setupUpdates() {
+  autoUpdater.on('update-downloaded', (info) => { if (win) win.webContents.send('update-ready', info.version); });
+  autoUpdater.on('error', () => {});
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 4000);
+  setInterval(check, 4 * 60 * 60 * 1000);
+}
+
+app.whenReady().then(() => { createWindow(); if (app.isPackaged) setupUpdates(); });
 app.on('window-all-closed', () => app.quit());

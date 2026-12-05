@@ -222,6 +222,9 @@ function mediaEl(md){
     });
     setTheme(store.get('plinkroom-theme', 'aqua'));
     $('#name').value = store.get('plinkroom-name', '');
+    try { const v = await window.plink.version(); $('#title').textContent = 'Plinkroom ' + v; } catch {}
+    window.plink.onUpdate((v) => { $('#upd').hidden = false; $('#upd').textContent = 'Update ' + v + ' ready: restart'; });
+    $('#upd').addEventListener('click', () => window.plink.installUpdate());
     let cfg = {}; try { cfg = await window.plink.config(); } catch {}
     $('#server').value = store.get('plinkroom-server', cfg.serverUrl || 'ws://localhost:8080');
   }
