@@ -26,7 +26,7 @@
     "linux": { "target": "AppImage", "category": "Network", "maintainer": "Plinkroom <plinkroom@example.com>" },
     "publish": {
       "provider": "github",
-      "owner": "YOUR-GITHUB-USERNAME",
+      "owner": "plimreaper",
       "repo": "plinkroom",
       "releaseType": "release"
     }
