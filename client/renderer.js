@@ -6,8 +6,8 @@
   let me = null, ws = null, users = [], typers = {}, soundOn = true, ac = null, retry = 0, retryTimer = null, joined = false, loginInfo = null, closing = false;
 
   // ---- sounds (generated, no files) ----
-  function tone(notes, type, gain) {
-    if (!soundOn) return;
+  function tone(notes, type, gain, force) {
+    if (!soundOn && !force) return;
     try {
       ac = ac || new AudioContext();
       const t = ac.currentTime;
@@ -28,6 +28,7 @@
     document.documentElement.setAttribute('data-theme', t);
     $('#art').innerHTML = window.PlinkArt[t]();
     $('#theme').value = t; store.set('plinkroom-theme', t);
+    try { window.plink.setNativeTheme(t === 'obsidian' ? 'dark' : 'light'); } catch {}
   }
 
   // ---- ui ----
@@ -89,7 +90,12 @@ function mediaEl(md){
       c.appendChild(el('span', 'dot ' + (['online', 'away', 'busy'].includes(u.status) ? u.status : 'online')));
       const t = el('div'); t.appendChild(el('b', '', u.name + (me && u.id === me.id ? ' (you)' : '')));
       t.appendChild(el('span', 'm', u.mood || ''));
-      c.appendChild(t); box.appendChild(c);
+      c.appendChild(t);
+      if (me && u.id !== me.id) {
+        const b = el('button', 'callbtn', 'Call'); b.type = 'button'; b.disabled = !!call; b.setAttribute('aria-label', 'Call ' + u.name);
+        b.addEventListener('click', () => startCall(u)); c.appendChild(b);
+      }
+      box.appendChild(c);
     });
   }
   function renderTyping() {
@@ -119,6 +125,7 @@ function mediaEl(md){
         $('#signerr').textContent = opened ? 'Could not sign in.' : 'Could not reach the server. If it was asleep, wait a minute and try again.';
         $('#signin button.go').disabled = false; return;
       }
+      if (call) endCall('Call ended: you lost connection to the server.', false);
       setConn('Disconnected. Reconnecting...');
       users = []; renderBuddies();
       retryTimer = setTimeout(() => connect(url), Math.min(15000, 1000 * 2 ** retry++));
@@ -140,11 +147,145 @@ function mediaEl(md){
       } else addSys('Reconnected.');
       renderBuddies();
     } else if (m.t === 'joined') { users.push(m.user); renderBuddies(); addSys(m.user.name + ' signed in.'); sfx.hi(); }
-    else if (m.t === 'left') { users = users.filter((u) => u.id !== m.id); delete typers[m.id]; renderBuddies(); renderTyping(); addSys(m.name + ' signed out.'); sfx.bye(); }
+    else if (m.t === 'call-offer') onOffer(m);
+    else if (m.t === 'call-answer') onAnswer(m);
+    else if (m.t === 'call-decline') onDecline(m);
+    else if (m.t === 'call-end') onRemoteEnd(m);
+    else if (m.t === 'left') { if (call && call.peer.id === m.id) endCall(m.name + ' left, call ended.', false); }
+    if (m.t === 'left') { users = users.filter((u) => u.id !== m.id); delete typers[m.id]; renderBuddies(); renderTyping(); addSys(m.name + ' signed out.'); sfx.bye(); }
     else if (m.t === 'update') { users = users.map((u) => (u.id === m.user.id ? m.user : u)); renderBuddies(); }
     else if (m.t === 'chat') { delete typers[m.id]; renderTyping(); addMsg(false, m.name, m.text, m.media); sfx.recv(); window.plink.win('flash'); }
     else if (m.t === 'nudge') { addSys(m.name + ' sent you a nudge!'); shake(); sfx.nudge(); }
     else if (m.t === 'typing') { if (m.on) typers[m.id] = m.name; else delete typers[m.id]; renderTyping(); }
+  }
+
+
+  // ---- voice calls (WebRTC, audio goes straight between the two apps) ----
+  const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+  let call = null, ringTimer = null, callTick = null;
+
+  function ringStart(incoming) {
+    ringStop();
+    const play = () => incoming ? tone([880, 660, 880, 660], 'sine', 0.14, true) : tone([440, 480], 'sine', 0.06, true);
+    play(); ringTimer = setInterval(play, incoming ? 2000 : 3000);
+  }
+  function ringStop() { clearInterval(ringTimer); ringTimer = null; }
+  function fmt(s) { return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
+  function callUI() {
+    const bar = $('#callbar');
+    bar.hidden = !call;
+    renderBuddies();
+    if (!call) { clearInterval(callTick); return; }
+    const st = call.state;
+    $('#callaccept').hidden = st !== 'in';
+    $('#callmute').hidden = st !== 'live';
+    $('#calltime').textContent = '';
+    $('#callend').textContent = st === 'in' ? 'Decline' : st === 'out' ? 'Cancel' : 'Hang up';
+    $('#calltxt').textContent = st === 'in' ? call.peer.name + ' is calling you...' : st === 'out' ? 'Calling ' + call.peer.name + '...' : st === 'connecting' ? 'Connecting to ' + call.peer.name + '...' : 'On a call with ' + call.peer.name;
+    if (st === 'live') {
+      clearInterval(callTick);
+      callTick = setInterval(() => { if (call && call.started) $('#calltime').textContent = fmt(Math.floor((Date.now() - call.started) / 1000)); }, 500);
+    }
+  }
+  async function getMic() {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch { addSys('Could not use your microphone. Check it is plugged in and allowed for apps in your system settings.'); return null; }
+  }
+  function makePC() {
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    pc.ontrack = (e) => { const a = $('#remote'); a.srcObject = e.streams[0]; a.play().catch(() => {}); };
+    pc.onconnectionstatechange = () => {
+      if (!call || call.pc !== pc) return;
+      if (pc.connectionState === 'connected' && call.state !== 'live') { ringStop(); call.state = 'live'; call.started = Date.now(); callUI(); sfx.hi(); }
+      else if (pc.connectionState === 'failed') endCall('The call could not connect. This can happen on strict networks.', true);
+      else if (pc.connectionState === 'disconnected') { setTimeout(() => { if (call && call.pc === pc && pc.connectionState === 'disconnected') endCall('The call connection was lost.', true); }, 6000); }
+    };
+    return pc;
+  }
+  function gathered(pc) {
+    return new Promise((res) => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const chk = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', chk); res(); } };
+      pc.addEventListener('icegatheringstatechange', chk);
+      setTimeout(res, 3500);
+    });
+  }
+  async function startCall(u) {
+    if (call) return;
+    call = { peer: { id: u.id, name: u.name }, state: 'out', stream: null, pc: null };
+    callUI();
+    const stream = await getMic();
+    if (!stream || !call) { if (call) { call = null; callUI(); } return; }
+    call.stream = stream;
+    const pc = makePC(); call.pc = pc;
+    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    if (!call || call.pc !== pc) return;
+    sendJ({ t: 'call-offer', to: u.id, sdp: pc.localDescription.sdp });
+    ringStart(false);
+    call.timeout = setTimeout(() => { if (call && call.state === 'out') endCall('No answer from ' + u.name + '.', true); }, 45000);
+  }
+  function onOffer(m) {
+    if (call) { sendJ({ t: 'call-decline', to: m.from, reason: 'busy' }); return; }
+    call = { peer: { id: m.from, name: m.name }, state: 'in', offer: m.sdp, stream: null, pc: null };
+    ringStart(true); window.plink.win('flash'); callUI();
+    call.timeout = setTimeout(() => { if (call && call.state === 'in') { sendJ({ t: 'call-decline', to: call.peer.id, reason: 'noanswer' }); endCall('Missed call from ' + call.peer.name + '.', false); } }, 45000);
+  }
+  async function acceptCall() {
+    if (!call || call.state !== 'in') return;
+    ringStop(); clearTimeout(call.timeout);
+    const c = call; c.state = 'connecting'; callUI();
+    const stream = await getMic();
+    if (!stream) { sendJ({ t: 'call-decline', to: c.peer.id, reason: 'nomic' }); if (call === c) { call = null; callUI(); } return; }
+    if (call !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
+    c.stream = stream;
+    const pc = makePC(); c.pc = pc;
+    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    await pc.setRemoteDescription({ type: 'offer', sdp: c.offer });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    if (call !== c) return;
+    sendJ({ t: 'call-answer', to: c.peer.id, sdp: pc.localDescription.sdp });
+  }
+  async function onAnswer(m) {
+    if (!call || call.state !== 'out' || call.peer.id !== m.from || !call.pc) return;
+    ringStop(); clearTimeout(call.timeout); call.state = 'connecting'; callUI();
+    try { await call.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }); } catch { endCall('The call could not be set up.', true); }
+  }
+  function onDecline(m) {
+    if (!call || call.peer.id !== m.from) return;
+    const why = { busy: ' is busy.', offline: ' is not online.', noanswer: ' did not answer.', nomic: ' could not use their microphone.' }[m.reason] || ' declined the call.';
+    endCall(call.peer.name + why, false);
+  }
+  function onRemoteEnd(m) {
+    if (!call || call.peer.id !== m.from) return;
+    endCall(call.state === 'in' ? 'Missed call from ' + call.peer.name + '.' : call.peer.name + ' ended the call.', false);
+  }
+  function endCall(msg, notify) {
+    if (!call) return;
+    const c = call; call = null;
+    ringStop(); clearTimeout(c.timeout);
+    if (notify) sendJ({ t: 'call-end', to: c.peer.id });
+    try { if (c.stream) c.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    try { if (c.pc) c.pc.close(); } catch {}
+    $('#remote').srcObject = null;
+    if (msg) addSys(msg);
+    callUI();
+    if (c.started) tone([784, 523], 'sine', 0.12, true);
+  }
+  function initCalls() {
+    $('#callaccept').addEventListener('click', acceptCall);
+    $('#callend').addEventListener('click', () => {
+      if (!call) return;
+      if (call.state === 'in') { sendJ({ t: 'call-decline', to: call.peer.id }); endCall('You declined the call.', false); }
+      else endCall(call.state === 'out' ? 'Call cancelled.' : 'Call ended.', true);
+    });
+    $('#callmute').addEventListener('click', function () {
+      if (!call || !call.stream) return;
+      const t = call.stream.getAudioTracks()[0]; if (!t) return;
+      t.enabled = !t.enabled; this.textContent = t.enabled ? 'Mute' : 'Unmute';
+    });
   }
 
   // ---- actions ----
@@ -185,7 +326,7 @@ function mediaEl(md){
 
   // ---- drawing pad ----
   const COLORS = ['#000000', '#e23a22', '#ff9a1f', '#f5d000', '#22b45a', '#1a8fe0', '#7a3fd0', '#ff6fb0', '#8a5a2b', '#ffffff'];
-  const pad = { color: '#000000', erasing: false, undo: [], drawing: false, last: null };
+  const pad = { color: '#000000', erasing: false, fill: false, undo: [], drawing: false, last: null };
   function padCtx() { return $('#pad').getContext('2d'); }
   function padClear() { const c = padCtx(); c.fillStyle = '#fff'; c.fillRect(0, 0, 480, 320); }
   function padSnap() { pad.undo.push(padCtx().getImageData(0, 0, 480, 320)); if (pad.undo.length > 25) pad.undo.shift(); }
@@ -193,6 +334,32 @@ function mediaEl(md){
   function padLine(a, b) {
     const c = padCtx(); c.strokeStyle = pad.erasing ? '#fff' : pad.color; c.lineWidth = +$('#brush').value * (pad.erasing ? 1.6 : 1);
     c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x + 0.01, b.y); c.stroke();
+  }
+  function hexRGB(h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
+  function floodFill(px, py, color) {
+    const W = 480, H = 320, c = padCtx(), img = c.getImageData(0, 0, W, H), d = img.data;
+    const x = Math.floor(px), y = Math.floor(py);
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const i0 = (y * W + x) * 4, tr = d[i0], tg = d[i0 + 1], tb = d[i0 + 2];
+    const [fr, fg, fb] = hexRGB(color);
+    if (Math.abs(tr - fr) + Math.abs(tg - fg) + Math.abs(tb - fb) < 6) return;
+    const TOL = 100; // a little slack so the soft edges of lines get filled too
+    const match = (i) => Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tb) <= TOL;
+    const seen = new Uint8Array(W * H), stack = [[x, y]];
+    while (stack.length) {
+      const [sx, sy] = stack.pop();
+      let xl = sx;
+      while (xl >= 0 && !seen[sy * W + xl] && match((sy * W + xl) * 4)) xl--;
+      xl++;
+      let up = false, down = false;
+      for (let xx = xl; xx < W && !seen[sy * W + xx] && match((sy * W + xx) * 4); xx++) {
+        const p = sy * W + xx; seen[p] = 1;
+        d[p * 4] = fr; d[p * 4 + 1] = fg; d[p * 4 + 2] = fb; d[p * 4 + 3] = 255;
+        if (sy > 0) { const m = !seen[p - W] && match((p - W) * 4); if (m && !up) { stack.push([xx, sy - 1]); up = true; } else if (!m) up = false; }
+        if (sy < H - 1) { const m = !seen[p + W] && match((p + W) * 4); if (m && !down) { stack.push([xx, sy + 1]); down = true; } else if (!m) down = false; }
+      }
+    }
+    c.putImageData(img, 0, 0);
   }
   function openPad() { padClear(); pad.undo = []; $('#draw').hidden = false; }
   function closePad() { $('#draw').hidden = true; }
@@ -213,11 +380,13 @@ function mediaEl(md){
       sw.appendChild(b);
     });
     const cv = $('#pad');
-    cv.addEventListener('pointerdown', (e) => { e.preventDefault(); cv.setPointerCapture(e.pointerId); padSnap(); pad.drawing = true; pad.last = padPos(e); padLine(pad.last, pad.last); });
+    cv.addEventListener('pointerdown', (e) => { e.preventDefault(); if (pad.fill) { padSnap(); const q = padPos(e); floodFill(q.x, q.y, pad.color); return; } cv.setPointerCapture(e.pointerId); padSnap(); pad.drawing = true; pad.last = padPos(e); padLine(pad.last, pad.last); });
     cv.addEventListener('pointermove', (e) => { if (!pad.drawing) return; const p = padPos(e); padLine(pad.last, p); pad.last = p; });
     const end = () => { pad.drawing = false; };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-    $('#eraser').addEventListener('click', function () { pad.erasing = !pad.erasing; this.classList.toggle('on', pad.erasing); });
+    const setFill = (on) => { pad.fill = on; $('#fillbtn').classList.toggle('on', on); cv.classList.toggle('fillmode', on); };
+    $('#eraser').addEventListener('click', function () { pad.erasing = !pad.erasing; this.classList.toggle('on', pad.erasing); if (pad.erasing) setFill(false); });
+    $('#fillbtn').addEventListener('click', () => { setFill(!pad.fill); if (pad.fill) { pad.erasing = false; $('#eraser').classList.remove('on'); } });
     $('#undo').addEventListener('click', () => { const s = pad.undo.pop(); if (s) padCtx().putImageData(s, 0, 0); });
     $('#clear').addEventListener('click', () => { padSnap(); padClear(); });
     $('#drawbtn').addEventListener('click', openPad);
@@ -252,6 +421,7 @@ function mediaEl(md){
     $('#text').addEventListener('input', onInput);
     $('#text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
     initPad();
+    initCalls();
     $('#attach').addEventListener('click', () => $('#file').click());
     $('#file').addEventListener('change', function () { const f = this.files[0]; this.value = ''; attach(f); });
     $('#nudge').addEventListener('click', () => { sendJ({ t: 'nudge' }); addSys('You sent a nudge!'); shake(); sfx.nudge(); });

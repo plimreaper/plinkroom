@@ -15,7 +15,7 @@
     <button id="chk" type="button">Check for updates</button>
     <button id="upd" type="button" hidden>Update ready: restart</button>
     <label class="sel" for="theme">Look
-      <select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option></select>
+      <select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option></select>
     </label>
     <div class="wc"><button id="wmin" aria-label="Minimize">&#8211;</button><button id="wmax" aria-label="Maximize">&#9633;</button><button id="wclose" class="x" aria-label="Close">&#10005;</button></div>
   </div>
@@ -40,6 +40,14 @@
       </div>
     </aside>
     <div id="main">
+      <div id="callbar" class="glass" hidden>
+        <span id="calltxt"></span><span id="calltime"></span>
+        <span class="grow"></span>
+        <button id="callaccept" type="button" class="go" hidden>Accept</button>
+        <button id="callmute" type="button" hidden>Mute</button>
+        <button id="callend" type="button" class="hang">Hang up</button>
+      </div>
+      <audio id="remote" autoplay></audio>
       <div id="msgs" class="glass" role="log" aria-live="polite"></div>
       <div id="typing" aria-live="polite"></div>
       <div id="conn" aria-live="polite"></div>
@@ -59,6 +67,7 @@
       <div id="swatches"></div>
       <label class="sel" for="brush">Brush <select id="brush"><option value="2">Thin</option><option value="5" selected>Medium</option><option value="12">Thick</option><option value="24">Fat</option></select></label>
       <button id="eraser" type="button">Eraser</button>
+      <button id="fillbtn" type="button">Fill</button>
       <button id="undo" type="button">Undo</button>
       <button id="clear" type="button">Clear</button>
     </div>

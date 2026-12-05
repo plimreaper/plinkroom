@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, nativeTheme } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -11,6 +11,9 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
   win.setMenuBarVisibility(false);
+  const ses = win.webContents.session; // allow the microphone (for calls) and nothing else
+  ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
+  ses.setPermissionCheckHandler((_wc, perm) => perm === 'media');
   const ext = (u) => { if (/^https?:\/\//.test(u)) shell.openExternal(u); };
   win.webContents.setWindowOpenHandler(({ url }) => { ext(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { e.preventDefault(); ext(url); });
@@ -39,6 +42,8 @@ ipcMain.on('shake', () => {
   }, 45);
 });
 
+nativeTheme.themeSource = 'light';
+ipcMain.on('native-theme', (_e, t) => { nativeTheme.themeSource = t === 'dark' ? 'dark' : 'light'; });
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.on('install-update', () => autoUpdater.quitAndInstall());
 

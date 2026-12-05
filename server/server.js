@@ -65,6 +65,17 @@ wss.on('connection', (ws) => {
       if (STATUSES.includes(m.status)) u.status = m.status;
       if (typeof m.mood === 'string') u.mood = clean(m.mood, 40);
       broadcast({ t: 'update', user: u }, ws);
+    } else if (m.t === 'call-offer' || m.t === 'call-answer' || m.t === 'call-decline' || m.t === 'call-end') {
+      // calls: the server only passes the small setup messages along; the audio goes straight between the two apps
+      const target = [...users.entries()].find(([, v]) => v.id === m.to);
+      if (!target) { if (m.t === 'call-offer') send(ws, { t: 'call-decline', from: m.to, reason: 'offline' }); return; }
+      const out = { t: m.t, from: u.id, name: u.name };
+      if (m.t === 'call-offer' || m.t === 'call-answer') {
+        if (typeof m.sdp !== 'string' || m.sdp.length > 30000) return;
+        out.sdp = m.sdp;
+      }
+      if (m.t === 'call-decline' && typeof m.reason === 'string') out.reason = m.reason.slice(0, 20);
+      send(target[0], out);
     }
   });
 

@@ -38,4 +38,45 @@ var art={
   return svg(s,d)}
 };
 
-var themes=['aqua','glacier','eco','dorfic','galaxy'];window.PlinkArt=art;window.PlinkThemes=themes;
+art.obsidian=function(){
+  var d='<radialGradient id="ob1" cx=".5" cy="0" r="1"><stop offset="0" stop-color="#2a2d30"/><stop offset=".55" stop-color="#0a0b0c"/><stop offset="1" stop-color="#020304"/></radialGradient>'
+   +'<linearGradient id="orayg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".6" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+   +'<linearGradient id="orb" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#2a6fd0" stop-opacity="0"/><stop offset=".45" stop-color="#3aa8ff"/><stop offset=".75" stop-color="#bfe6ff"/><stop offset="1" stop-color="#6fe0ff" stop-opacity=".2"/></linearGradient>'
+   +'<linearGradient id="org" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#1c8a50" stop-opacity="0"/><stop offset=".5" stop-color="#46e07e"/><stop offset=".85" stop-color="#d8ffe0"/><stop offset="1" stop-color="#46e07e" stop-opacity=".2"/></linearGradient>'
+   +'<filter id="ob6" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="6"/></filter><filter id="ob18" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="22"/></filter><filter id="ob2"><feGaussianBlur stdDeviation="1.6"/></filter>';
+  var s='<rect width="1600" height="900" fill="url(#ob1)"/>';
+  s+='<g filter="url(#ob18)" fill="url(#orayg)"><polygon points="560,0 760,0 640,900 200,900"/><polygon points="760,0 900,0 1100,900 760,900"/><polygon points="900,0 960,0 1500,900 1240,900" opacity=".6"/></g>';
+  var wide='M-150 940C420 920 980 740 1380 360C1480 270 1550 140 1600 40';
+  var mid='M-100 960C520 960 1060 800 1450 480C1530 410 1580 330 1650 220';
+  var gr='M300 960C760 900 1180 760 1500 560C1560 520 1600 480 1650 430';
+  var gr2='M640 960C980 900 1250 780 1480 700C1550 675 1600 650 1650 620';
+  var up='M1100 960C1200 700 1330 400 1500 -40';
+  s+='<path d="'+wide+'" fill="none" stroke="url(#orb)" stroke-width="46" opacity=".28" filter="url(#ob18)"/>';
+  s+='<path d="'+wide+'" fill="none" stroke="url(#orb)" stroke-width="14" opacity=".55" filter="url(#ob6)"/>';
+  s+='<path d="'+wide+'" fill="none" stroke="url(#orb)" stroke-width="3" opacity=".95" filter="url(#ob2)"/>';
+  s+='<path d="'+mid+'" fill="none" stroke="url(#orb)" stroke-width="9" opacity=".4" filter="url(#ob6)"/>';
+  s+='<path d="'+mid+'" fill="none" stroke="#dff3ff" stroke-width="1.6" opacity=".75"/>';
+  s+='<path d="'+gr+'" fill="none" stroke="url(#org)" stroke-width="12" opacity=".45" filter="url(#ob6)"/>';
+  s+='<path d="'+gr+'" fill="none" stroke="url(#org)" stroke-width="2.4" opacity=".9"/>';
+  s+='<path d="'+gr2+'" fill="none" stroke="url(#org)" stroke-width="2" opacity=".6"/>';
+  s+='<path d="'+up+'" fill="none" stroke="url(#org)" stroke-width="22" opacity=".4" filter="url(#ob6)"/>';
+  s+='<path d="'+up+'" fill="none" stroke="url(#org)" stroke-width="3" opacity=".95"/>';
+  return '<svg viewBox="0 0 1600 900" preserveAspectRatio="xMaxYMax slice" xmlns="http://www.w3.org/2000/svg"><defs>'+d+'</defs>'+s+'</svg>';
+};
+art.blossom=function(){
+  var d='<radialGradient id="pb" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".5" stop-color="#ffd0ea" stop-opacity=".35"/><stop offset="1" stop-color="#ff8fc8" stop-opacity=".45"/></radialGradient>'
+   +'<linearGradient id="pw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#ff9fd2" stop-opacity=".5"/></linearGradient>'
+   +'<g id="pf"><g fill="#fff" fill-opacity=".92" stroke="#ff7ab8" stroke-width="1.5"><ellipse cy="-16" rx="9" ry="15"/><ellipse cy="-16" rx="9" ry="15" transform="rotate(72)"/><ellipse cy="-16" rx="9" ry="15" transform="rotate(144)"/><ellipse cy="-16" rx="9" ry="15" transform="rotate(216)"/><ellipse cy="-16" rx="9" ry="15" transform="rotate(288)"/></g><circle r="6" fill="#ffd34a" stroke="#fff"/></g>'
+   +'<g id="pbf"><path d="M0 0C-6-30-44-34-46-10C-47 8-18 12 0 0ZM0 0C6-30 44-34 46-10C47 8 18 12 0 0ZM0 2C-14 8-34 28-20 40C-8 46-2 24 0 2ZM0 2C14 8 34 28 20 40C8 46 2 24 0 2Z" fill="#5ab8ff" fill-opacity=".85" stroke="#fff" stroke-width="1.5"/></g>'
+   +'<path id="ph" d="M0 10C-26-8-14-28 0-14C14-28 26-8 0 10Z" fill="#fff" fill-opacity=".8" stroke="#ff5fa8" stroke-width="1.5"/>';
+  var s='';
+  [[240,90,.5,-20],[60,310,.45,15],[340,450,.55,-10]].forEach(function(b){s+='<use href="#pbf" transform="translate('+b[0]+' '+b[1]+') scale('+b[2]+') rotate('+b[3]+')"/>'});
+  [[150,90,30],[40,230,20],[360,370,34],[200,520,16],[70,650,28],[300,760,22],[250,300,12]].forEach(function(b){
+    s+='<circle cx="'+b[0]+'" cy="'+b[1]+'" r="'+b[2]+'" fill="url(#pb)" stroke="#fff" stroke-opacity=".9"/><ellipse cx="'+(b[0]-b[2]*.32)+'" cy="'+(b[1]-b[2]*.4)+'" rx="'+(b[2]*.26)+'" ry="'+(b[2]*.15)+'" fill="#fff" opacity=".95"/>';
+  });
+  [[300,40],[30,420],[220,600],[370,200]].forEach(function(p){s+='<path d="M0-12L3-3L12 0L3 3L0 12L-3 3L-12 0L-3-3Z" transform="translate('+p[0]+' '+p[1]+')" fill="#fff"/>'});
+  s+='<path d="M0 720Q90 670 200 710T400 690V800H0Z" fill="url(#pw)"/><path d="M0 765Q120 730 240 765T400 750V800H0Z" fill="#fff" fill-opacity=".55"/>';
+  return svg(s,d);
+};
+
+var themes=['aqua','glacier','eco','dorfic','galaxy','obsidian','blossom'];window.PlinkArt=art;window.PlinkThemes=themes;
