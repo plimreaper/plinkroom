@@ -11,12 +11,8 @@
   <div class="bar glass">
     <div class="orb" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 48 48"><circle cx="16" cy="15" r="6" fill="#8fd65a" stroke="#fff" stroke-width="1.5"/><path d="M5 37c0-8 5-12 11-12s11 4 11 12z" fill="#8fd65a" stroke="#fff" stroke-width="1.5"/><circle cx="31" cy="13" r="8" fill="#d6ecff" stroke="#fff" stroke-width="1.5"/><path d="M15 42c0-10 7-16 16-16s16 6 16 16z" fill="#d6ecff" stroke="#fff" stroke-width="1.5"/></svg></div>
     <h1 id="title">Plinkroom</h1>
-    <span id="updstatus" aria-live="polite"></span>
-    <button id="chk" type="button">Check for updates</button>
     <button id="upd" type="button" hidden>Update ready: restart</button>
-    <label class="sel" for="theme">Look
-      <select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option></select>
-    </label>
+    <button id="gear" type="button" aria-label="Settings" title="Settings"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="12" cy="12" r="7.6" fill="none" stroke="currentColor" stroke-width="3.6" stroke-dasharray="2.98 2.98"/></svg></button>
     <div class="wc"><button id="wmin" aria-label="Minimize">&#8211;</button><button id="wmax" aria-label="Maximize">&#9633;</button><button id="wclose" class="x" aria-label="Close">&#10005;</button></div>
   </div>
 
@@ -27,7 +23,7 @@
     <label for="status">Status<select id="status"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
     <button class="go" type="submit">Sign in</button>
     <div id="signerr" role="alert"></div>
-    <details><summary>Server address</summary><div id="serverbox"><input id="server" type="text" aria-label="Server address"></div></details>
+    <button id="signset" type="button">Settings (server address, look)</button>
   </form>
 
   <section id="chat" hidden>
@@ -57,6 +53,44 @@
       </div>
     </div>
   </section>
+</div>
+
+<div id="settings" class="drawwrap" hidden>
+  <div class="glass setpanel" role="dialog" aria-modal="true" aria-labelledby="settitle">
+    <div class="sethead"><div id="settitle" class="drawtitle">Settings</div><button id="setclose" type="button">Close</button></div>
+    <div class="setbody">
+      <section>
+        <h3>Info</h3>
+        <label class="setrow" for="setname"><span>Display name</span><input id="setname" type="text" maxlength="20"></label>
+        <label class="setrow" for="setmood"><span>Status message</span><input id="setmood" type="text" maxlength="40" placeholder="what are you up to?"></label>
+        <div class="setrow"><span id="profmsg" class="note" aria-live="polite"></span><button id="profsave" type="button" class="go">Save</button></div>
+      </section>
+      <section>
+        <h3>Look</h3>
+        <label class="setrow" for="theme"><span>Theme</span><select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option><option value="beans">Beans</option></select></label>
+      </section>
+      <section>
+        <h3>Sound</h3>
+        <label class="setrow" for="micvol"><span>Your microphone</span><input id="micvol" type="range" min="0" max="200" step="5"><output id="micvolv" for="micvol"></output></label>
+        <label class="setrow" for="theirvol"><span>Their volume</span><input id="theirvol" type="range" min="0" max="200" step="5"><output id="theirvolv" for="theirvol"></output></label>
+      </section>
+      <section>
+        <h3>Nudges</h3>
+        <label class="setrow" for="optshake"><span>Screen shake</span><input id="optshake" type="checkbox" role="switch" class="switch"></label>
+        <label class="setrow" for="optnsound"><span>Nudge sound</span><input id="optnsound" type="checkbox" role="switch" class="switch"></label>
+      </section>
+      <section>
+        <h3>Updates</h3>
+        <div class="setrow"><span id="setver"></span><button id="chk" type="button">Check for updates</button></div>
+        <div id="updstatus" class="note" aria-live="polite"></div>
+      </section>
+      <section>
+        <h3>Server</h3>
+        <label class="setrow" for="server"><span>Address</span><input id="server" type="text" spellcheck="false"></label>
+        <div class="setrow"><span id="servmsg" class="note" aria-live="polite">Used the next time you sign in or reconnect.</span><button id="serversave" type="button">Save</button></div>
+      </section>
+    </div>
+  </div>
 </div>
 
 <div id="draw" class="drawwrap" hidden>

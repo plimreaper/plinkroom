@@ -3,6 +3,17 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const store = { get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
+  // ---- saved settings ----
+  const DEF = { micVol: 100, theirVol: 100, shake: true, nudgeSound: true };
+  const settings = { ...DEF };
+  try {
+    const sv = JSON.parse(store.get('plinkroom-settings', '{}'));
+    ['micVol', 'theirVol'].forEach((k) => { if (typeof sv[k] === 'number') settings[k] = Math.max(0, Math.min(200, sv[k])); });
+    ['shake', 'nudgeSound'].forEach((k) => { if (typeof sv[k] === 'boolean') settings[k] = sv[k]; });
+  } catch {}
+  const saveSettings = () => store.set('plinkroom-settings', JSON.stringify(settings));
+  let serverUrl = 'ws://localhost:8080';
+
   let me = null, ws = null, users = [], typers = {}, soundOn = true, ac = null, retry = 0, retryTimer = null, joined = false, loginInfo = null, closing = false;
 
   // ---- sounds (generated, no files) ----
@@ -20,7 +31,7 @@
       });
     } catch {}
   }
-  const sfx = { send: () => tone([880, 1320]), recv: () => tone([660, 990]), nudge: () => tone([300, 200, 300, 200, 300], 'square', 0.08), hi: () => tone([523, 659, 784, 1047]), bye: () => tone([784, 523]) };
+  const sfx = { send: () => tone([880, 1320]), recv: () => tone([660, 990]), nudge: () => { if (settings.nudgeSound) tone([300, 200, 300, 200, 300], 'square', 0.08); }, hi: () => tone([523, 659, 784, 1047]), bye: () => tone([784, 523]) };
 
   // ---- theme ----
   function setTheme(t) {
@@ -103,8 +114,10 @@ function mediaEl(md){
     $('#typing').textContent = n.length ? n.slice(0, 3).join(', ') + (n.length > 1 ? ' are typing...' : ' is typing...') : '';
   }
   function shake() {
+    window.plink.win('flash');
+    if (!settings.shake) return;
     const a = $('#app'); a.classList.remove('shake'); void a.offsetWidth; a.classList.add('shake');
-    window.plink.shake(); window.plink.win('flash');
+    window.plink.shake();
     setTimeout(() => a.classList.remove('shake'), 650);
   }
   const setConn = (t) => { $('#conn').textContent = t; };
@@ -122,13 +135,13 @@ function mediaEl(md){
     ws.onclose = () => {
       if (closing) return;
       if (!joined) {
-        $('#signerr').textContent = opened ? 'Could not sign in.' : 'Could not reach the server. If it was asleep, wait a minute and try again.';
+        $('#signerr').textContent = opened ? 'Could not sign in.' : 'Could not reach the server. If it was asleep, wait a minute and try again. Otherwise check the server address in Settings.';
         $('#signin button.go').disabled = false; return;
       }
       if (call) endCall('Call ended: you lost connection to the server.', false);
       setConn('Disconnected. Reconnecting...');
       users = []; renderBuddies();
-      retryTimer = setTimeout(() => connect(url), Math.min(15000, 1000 * 2 ** retry++));
+      retryTimer = setTimeout(() => connect(serverUrl), Math.min(15000, 1000 * 2 ** retry++));
     };
     ws.onerror = () => {};
   }
@@ -153,7 +166,8 @@ function mediaEl(md){
     else if (m.t === 'call-end') onRemoteEnd(m);
     else if (m.t === 'left') { if (call && call.peer.id === m.id) endCall(m.name + ' left, call ended.', false); }
     if (m.t === 'left') { users = users.filter((u) => u.id !== m.id); delete typers[m.id]; renderBuddies(); renderTyping(); addSys(m.name + ' signed out.'); sfx.bye(); }
-    else if (m.t === 'update') { users = users.map((u) => (u.id === m.user.id ? m.user : u)); renderBuddies(); }
+    else if (m.t === 'update') { users = users.map((u) => (u.id === m.user.id ? m.user : u)); renderBuddies(); if (m.oldName && m.oldName !== m.user.name) addSys(m.oldName + ' is now ' + m.user.name + '.'); }
+    else if (m.t === 'profile-result') onProfileResult(m);
     else if (m.t === 'chat') { delete typers[m.id]; renderTyping(); addMsg(false, m.name, m.text, m.media); sfx.recv(); window.plink.win('flash'); }
     else if (m.t === 'nudge') { addSys(m.name + ' sent you a nudge!'); shake(); sfx.nudge(); }
     else if (m.t === 'typing') { if (m.on) typers[m.id] = m.name; else delete typers[m.id]; renderTyping(); }
@@ -188,12 +202,36 @@ function mediaEl(md){
     }
   }
   async function getMic() {
-    try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    let raw;
+    try { raw = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch { addSys('Could not use your microphone. Check it is plugged in and allowed for apps in your system settings.'); return null; }
+    const mic = { raw, out: raw, gain: null, ctx: null };
+    try { // send the mic through a gain control so "your microphone" works live during the call
+      const ctx = new AudioContext(); await ctx.resume().catch(() => {});
+      const src = ctx.createMediaStreamSource(raw), gain = ctx.createGain(), dest = ctx.createMediaStreamDestination();
+      gain.gain.value = settings.micVol / 100; src.connect(gain); gain.connect(dest);
+      mic.out = dest.stream; mic.gain = gain; mic.ctx = ctx;
+    } catch {}
+    return mic;
+  }
+  function stopMic(mic) {
+    if (!mic) return;
+    try { mic.raw.getTracks().forEach((t) => t.stop()); } catch {}
+    try { if (mic.ctx) mic.ctx.close(); } catch {}
   }
   function makePC() {
     const pc = new RTCPeerConnection({ iceServers: ICE });
-    pc.ontrack = (e) => { const a = $('#remote'); a.srcObject = e.streams[0]; a.play().catch(() => {}); };
+    pc.ontrack = (e) => {
+      const a = $('#remote'); a.srcObject = e.streams[0];
+      try { // play through a gain control so "their volume" can go up to 200%
+        const ctx = new AudioContext(); ctx.resume().catch(() => {});
+        const src = ctx.createMediaStreamSource(e.streams[0]), gain = ctx.createGain();
+        gain.gain.value = settings.theirVol / 100; src.connect(gain); gain.connect(ctx.destination);
+        a.muted = true; // the element only keeps the stream flowing; the sound comes out of the gain path
+        if (call && call.pc === pc) call.sink = { ctx, gain };
+      } catch { a.muted = false; a.volume = Math.min(1, settings.theirVol / 100); }
+      a.play().catch(() => {});
+    };
     pc.onconnectionstatechange = () => {
       if (!call || call.pc !== pc) return;
       if (pc.connectionState === 'connected' && call.state !== 'live') { ringStop(); call.state = 'live'; call.started = Date.now(); callUI(); sfx.hi(); }
@@ -214,11 +252,11 @@ function mediaEl(md){
     if (call) return;
     call = { peer: { id: u.id, name: u.name }, state: 'out', stream: null, pc: null };
     callUI();
-    const stream = await getMic();
-    if (!stream || !call) { if (call) { call = null; callUI(); } return; }
-    call.stream = stream;
+    const mic = await getMic();
+    if (!mic || !call) { stopMic(mic); if (call) { call = null; callUI(); } return; }
+    call.mic = mic; call.stream = mic.raw;
     const pc = makePC(); call.pc = pc;
-    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    mic.out.getTracks().forEach((t) => pc.addTrack(t, mic.out));
     await pc.setLocalDescription(await pc.createOffer());
     await gathered(pc);
     if (!call || call.pc !== pc) return;
@@ -236,12 +274,12 @@ function mediaEl(md){
     if (!call || call.state !== 'in') return;
     ringStop(); clearTimeout(call.timeout);
     const c = call; c.state = 'connecting'; callUI();
-    const stream = await getMic();
-    if (!stream) { sendJ({ t: 'call-decline', to: c.peer.id, reason: 'nomic' }); if (call === c) { call = null; callUI(); } return; }
-    if (call !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
-    c.stream = stream;
+    const mic = await getMic();
+    if (!mic) { sendJ({ t: 'call-decline', to: c.peer.id, reason: 'nomic' }); if (call === c) { call = null; callUI(); } return; }
+    if (call !== c) { stopMic(mic); return; }
+    c.mic = mic; c.stream = mic.raw;
     const pc = makePC(); c.pc = pc;
-    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    mic.out.getTracks().forEach((t) => pc.addTrack(t, mic.out));
     await pc.setRemoteDescription({ type: 'offer', sdp: c.offer });
     await pc.setLocalDescription(await pc.createAnswer());
     await gathered(pc);
@@ -267,9 +305,10 @@ function mediaEl(md){
     const c = call; call = null;
     ringStop(); clearTimeout(c.timeout);
     if (notify) sendJ({ t: 'call-end', to: c.peer.id });
-    try { if (c.stream) c.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    stopMic(c.mic);
+    try { if (c.sink) c.sink.ctx.close(); } catch {}
     try { if (c.pc) c.pc.close(); } catch {}
-    $('#remote').srcObject = null;
+    $('#remote').srcObject = null; $('#remote').muted = false; $('#callmute').textContent = 'Mute';
     if (msg) addSys(msg);
     callUI();
     if (c.started) tone([784, 523], 'sine', 0.12, true);
@@ -286,6 +325,80 @@ function mediaEl(md){
       const t = call.stream.getAudioTracks()[0]; if (!t) return;
       t.enabled = !t.enabled; this.textContent = t.enabled ? 'Mute' : 'Unmute';
     });
+  }
+
+  // ---- nudge cooldown ----
+  const NUDGE_COOLDOWN = 5000;
+  let nudgeUntil = 0, nudgeTimer = null;
+  function nudgeTick() {
+    const left = Math.ceil((nudgeUntil - Date.now()) / 1000), b = $('#nudge');
+    if (left > 0) { b.disabled = true; b.textContent = 'Nudge (' + left + ')'; }
+    else { b.disabled = false; b.textContent = 'Nudge'; clearInterval(nudgeTimer); nudgeTimer = null; }
+  }
+
+  // ---- settings window ----
+  let lastFocus = null, profTimer = null;
+  const profMsg = (t) => { $('#profmsg').textContent = t; };
+  function refreshSettings() {
+    $('#micvol').value = settings.micVol; $('#micvolv').value = settings.micVol + '%';
+    $('#theirvol').value = settings.theirVol; $('#theirvolv').value = settings.theirVol + '%';
+    $('#optshake').checked = settings.shake; $('#optnsound').checked = settings.nudgeSound;
+    $('#server').value = serverUrl;
+    $('#setname').disabled = $('#setmood').disabled = $('#profsave').disabled = !joined;
+    $('#setname').value = joined ? me.name : ''; $('#setmood').value = joined ? (me.mood || '') : '';
+    profMsg(joined ? '' : 'Sign in first to change your name and status message.');
+  }
+  function openSettings() {
+    lastFocus = document.activeElement; refreshSettings();
+    $('#settings').hidden = false; $('#app').inert = true; $('#setclose').focus();
+  }
+  function closeSettings() {
+    $('#settings').hidden = true; $('#app').inert = false;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  function onProfileResult(m) {
+    clearTimeout(profTimer);
+    if (m.ok) {
+      me = m.you; users = users.map((u) => (u.id === me.id ? me : u));
+      $('#myname').textContent = me.name; $('#mymood').textContent = me.mood || '';
+      if (loginInfo) loginInfo = { ...loginInfo, name: me.name, mood: me.mood };
+      store.set('plinkroom-name', me.name);
+      renderBuddies(); profMsg('Saved.');
+    } else profMsg(m.reason === 'taken' ? 'That name is already taken.' : 'Please enter a name.');
+  }
+  function initSettings() {
+    $('#theme').addEventListener('change', function () { setTheme(this.value); });
+    $('#gear').addEventListener('click', openSettings);
+    $('#signset').addEventListener('click', openSettings);
+    $('#setclose').addEventListener('click', closeSettings);
+    $('#settings').addEventListener('mousedown', (e) => { if (e.target === $('#settings')) closeSettings(); });
+    $('#micvol').addEventListener('input', function () {
+      settings.micVol = +this.value; $('#micvolv').value = this.value + '%'; saveSettings();
+      if (call && call.mic && call.mic.gain) call.mic.gain.gain.value = settings.micVol / 100;
+    });
+    $('#theirvol').addEventListener('input', function () {
+      settings.theirVol = +this.value; $('#theirvolv').value = this.value + '%'; saveSettings();
+      if (call && call.sink) call.sink.gain.gain.value = settings.theirVol / 100;
+      else if ($('#remote').srcObject && !$('#remote').muted) $('#remote').volume = Math.min(1, settings.theirVol / 100);
+    });
+    $('#optshake').addEventListener('change', function () { settings.shake = this.checked; saveSettings(); });
+    $('#optnsound').addEventListener('change', function () { settings.nudgeSound = this.checked; saveSettings(); });
+    $('#profsave').addEventListener('click', () => {
+      if (!joined) return;
+      const name = $('#setname').value.trim(), mood = $('#setmood').value.trim();
+      if (!name) { profMsg('Please enter a name.'); return; }
+      if (name === me.name && mood === (me.mood || '')) { profMsg('Nothing changed.'); return; }
+      profMsg('Saving...'); sendJ({ t: 'profile', name, mood });
+      clearTimeout(profTimer);
+      profTimer = setTimeout(() => profMsg('No answer from the server. It may need updating to the newest version.'), 4000);
+    });
+    $('#serversave').addEventListener('click', () => {
+      const v = $('#server').value.trim(), note = $('#servmsg');
+      if (!/^wss?:\/\//.test(v)) { note.textContent = 'The address must start with wss:// or ws://'; return; }
+      serverUrl = v; store.set('plinkroom-server', v);
+      note.textContent = joined ? 'Saved. Used the next time you sign in or reconnect.' : 'Saved.';
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#settings').hidden) closeSettings(); });
   }
 
   // ---- actions ----
@@ -405,9 +518,8 @@ function mediaEl(md){
   function signIn(e) {
     e.preventDefault();
     $('#signerr').textContent = '';
-    let url = $('#server').value.trim();
-    if (!/^wss?:\/\//.test(url)) { $('#signerr').textContent = 'Server address must start with wss:// or ws://'; return; }
-    store.set('plinkroom-server', url);
+    const url = serverUrl;
+    if (!/^wss?:\/\//.test(url)) { $('#signerr').textContent = 'The server address must start with wss:// or ws://. Fix it in Settings.'; return; }
     const name = $('#name').value.trim(); store.set('plinkroom-name', name);
     loginInfo = { name, mood: $('#mood').value.trim(), status: $('#status').value };
     $('#signin button.go').disabled = true;
@@ -415,16 +527,20 @@ function mediaEl(md){
   }
 
   async function boot() {
-    $('#theme').addEventListener('change', function () { setTheme(this.value); });
     $('#signin').addEventListener('submit', signIn);
     $('#compose').addEventListener('submit', send);
     $('#text').addEventListener('input', onInput);
     $('#text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
     initPad();
     initCalls();
+    initSettings();
     $('#attach').addEventListener('click', () => $('#file').click());
     $('#file').addEventListener('change', function () { const f = this.files[0]; this.value = ''; attach(f); });
-    $('#nudge').addEventListener('click', () => { sendJ({ t: 'nudge' }); addSys('You sent a nudge!'); shake(); sfx.nudge(); });
+    $('#nudge').addEventListener('click', () => {
+      if (Date.now() < nudgeUntil) return;
+      nudgeUntil = Date.now() + NUDGE_COOLDOWN; nudgeTick(); nudgeTimer = setInterval(nudgeTick, 250);
+      sendJ({ t: 'nudge' }); addSys('You sent a nudge!'); shake(); sfx.nudge();
+    });
     $('#mystatus').addEventListener('change', function () { sendJ({ t: 'status', status: this.value, mood: me.mood }); me.status = this.value; users = users.map((u) => (u.id === me.id ? { ...u, status: this.value } : u)); renderBuddies(); });
     $('#snd').addEventListener('change', function () { soundOn = this.checked; });
     $('#wmin').onclick = () => window.plink.win('min');
@@ -436,13 +552,14 @@ function mediaEl(md){
     });
     setTheme(store.get('plinkroom-theme', 'aqua'));
     $('#name').value = store.get('plinkroom-name', '');
-    try { const v = await window.plink.version(); $('#title').textContent = 'Plinkroom ' + v; } catch {}
+    try { const v = await window.plink.version(); $('#title').textContent = 'Plinkroom ' + v; $('#setver').textContent = 'Version ' + v; } catch {}
     window.plink.onUpdate((v) => { $('#upd').hidden = false; $('#upd').textContent = 'Update ' + v + ' ready: restart'; });
     $('#upd').addEventListener('click', () => window.plink.installUpdate());
     window.plink.onUpdateStatus((t) => { $('#updstatus').textContent = t; });
     $('#chk').addEventListener('click', () => { $('#updstatus').textContent = 'Checking...'; window.plink.checkUpdate(); });
     let cfg = {}; try { cfg = await window.plink.config(); } catch {}
-    $('#server').value = store.get('plinkroom-server', cfg.serverUrl || 'ws://localhost:8080');
+    serverUrl = store.get('plinkroom-server', cfg.serverUrl || 'ws://localhost:8080');
+    $('#server').value = serverUrl;
   }
   boot();
 })();

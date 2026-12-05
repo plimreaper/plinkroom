@@ -5,6 +5,7 @@ const { WebSocketServer } = require('ws');
 const PORT = process.env.PORT || 8080;
 const HISTORY_MAX = 50;
 const STATUSES = ['online', 'away', 'busy'];
+const NUDGE_GAP = 4500;
 
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -58,7 +59,19 @@ wss.on('connection', (ws) => {
       else { history.push(msg); if (history.length > HISTORY_MAX) history.shift(); } // pictures/videos are not kept
       broadcast(msg, ws);
     } else if (m.t === 'nudge') {
+      // cooldown: the app waits 5 s between nudges; the server drops any that come too soon (4.5 s leaves room for network jitter)
+      if (now - (ws.lastNudge || 0) < NUDGE_GAP) return;
+      ws.lastNudge = now;
       broadcast({ t: 'nudge', id: u.id, name: u.name }, ws);
+    } else if (m.t === 'profile') {
+      // change display name and status message without signing out
+      const name = clean(m.name, 20), mood = clean(m.mood, 40);
+      if (!name) { send(ws, { t: 'profile-result', ok: false, reason: 'empty' }); return; }
+      if (list().some((x) => x !== u && x.name.toLowerCase() === name.toLowerCase())) { send(ws, { t: 'profile-result', ok: false, reason: 'taken' }); return; }
+      const oldName = u.name;
+      u.name = name; u.mood = mood;
+      send(ws, { t: 'profile-result', ok: true, you: u });
+      broadcast({ t: 'update', user: u, oldName }, ws);
     } else if (m.t === 'typing') {
       broadcast({ t: 'typing', id: u.id, name: u.name, on: !!m.on }, ws);
     } else if (m.t === 'status') {
