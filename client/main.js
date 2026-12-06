@@ -6,7 +6,7 @@ const fs = require('fs');
 let win;
 function createWindow() {
   win = new BrowserWindow({
-    width: 980, height: 660, minWidth: 760, minHeight: 520,
+    width: 980, height: 660, minWidth: 900, minHeight: 520,
     frame: false, transparent: false, backgroundColor: '#2cc3c8',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });

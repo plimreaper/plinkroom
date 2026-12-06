@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws: wss:; img-src 'self' data: https: blob:; media-src 'self' data: https: blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws: wss:; img-src 'self' data: https: blob:; media-src 'self' data: https: blob:">
 <title>Plinkroom</title>
 <link rel="stylesheet" href="styles.css">
 <style>[hidden]{display:none!important}</style>
@@ -17,7 +17,7 @@
   </div>
 
   <form id="signin" class="glass" autocomplete="off">
-    <h2>Sign in to Plinkroom</h2>
+    <h2>Plinkroom</h2>
     <label for="name">Username<input id="name" type="text" maxlength="20" placeholder="your name"></label>
     <label for="mood">Status message<input id="mood" type="text" maxlength="40" placeholder="what are you up to?"></label>
     <label for="status">Status<select id="status"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
@@ -28,7 +28,7 @@
 
   <section id="chat" hidden>
     <aside id="side">
-      <div id="me" class="glass"><div class="orb" aria-hidden="true"></div><div><b id="myname"></b><span class="m" id="mymood"></span></div></div>
+      <div id="me" class="glass"><span id="meav"></span><div><b id="myname"></b><span class="m" id="mymood"></span></div></div>
       <div id="buddies" class="glass" aria-label="Online"></div>
       <div class="glass" style="padding:10px;display:flex;flex-direction:column;gap:8px">
         <label class="sel" for="mystatus">Status <select id="mystatus"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
@@ -43,16 +43,44 @@
         <button id="callmute" type="button" hidden>Mute</button>
         <button id="callend" type="button" class="hang">Hang up</button>
       </div>
+      <div id="invbar" class="glass" hidden>
+        <span id="invtxt"></span>
+        <span class="grow"></span>
+        <button id="invaccept" type="button" class="go" hidden>Accept</button>
+        <button id="invno" type="button">Decline</button>
+      </div>
       <audio id="remote" autoplay></audio>
       <div id="msgs" class="glass" role="log" aria-live="polite"></div>
       <div id="typing" aria-live="polite"></div>
       <div id="conn" aria-live="polite"></div>
       <div id="tools" class="glass">
+        <div id="replybar" hidden><span class="rl">Replying to <b id="replyname"></b>: <span id="replytxt"></span></span><button id="replyx" type="button" aria-label="Cancel reply">&#10005;</button></div>
         <div class="row"><button id="nudge" type="button">Nudge</button><button id="attach" type="button">Photo / video</button><button id="drawbtn" type="button">Draw</button><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm" hidden><div id="emo"></div></div>
         <form id="compose" autocomplete="off"><label class="sr" for="text">Message</label><textarea id="text" maxlength="500" placeholder="Type a message... (Enter to send)"></textarea><button class="go" type="submit">Send</button></form>
       </div>
     </div>
+    <aside id="gamepanel" class="glass" aria-label="Game" hidden>
+      <div class="ghead"><span id="gavatar"></span><div class="gtitle"><b id="gtitle">Connect 4</b><span id="gopp"></span></div><button id="gleave" type="button">Leave</button></div>
+      <div id="gstatus" role="status" aria-live="polite"></div>
+      <div id="board" role="group" aria-label="Connect 4 board"></div>
+      <div class="row grow-row"><button id="grematch" type="button" class="go" hidden>Rematch</button></div>
+      <div id="gchatwrap">
+        <div id="gchatlog" role="log" aria-live="polite" aria-label="Game chat, only you and your opponent"></div>
+        <form id="gchatform" autocomplete="off"><label class="sr" for="gchattext">Game chat message</label><input id="gchattext" type="text" maxlength="200" placeholder="Chat with your opponent..."><button class="go" type="submit">Send</button></form>
+        <div id="gemo"></div>
+      </div>
+    </aside>
   </section>
+</div>
+
+<div id="pcard" class="drawwrap" hidden>
+  <div class="glass cardpanel" role="dialog" aria-modal="true" aria-labelledby="cardname">
+    <div id="cardav"></div>
+    <b id="cardname"></b>
+    <div id="cardstatus" class="cardline"></div>
+    <div id="cardbio"></div>
+    <div id="cardbtns" class="row"></div>
+  </div>
 </div>
 
 <div id="settings" class="drawwrap" hidden>
@@ -63,11 +91,22 @@
         <h3>Info</h3>
         <label class="setrow" for="setname"><span>Display name</span><input id="setname" type="text" maxlength="20"></label>
         <label class="setrow" for="setmood"><span>Status message</span><input id="setmood" type="text" maxlength="40" placeholder="what are you up to?"></label>
+        <label class="setrow top" for="setbio"><span>Bio</span><textarea id="setbio" maxlength="200" rows="3" placeholder="a few words about you"></textarea></label>
+        <div class="setrow top"><span id="pixlabel">Profile picture</span>
+          <div id="pixwrap">
+            <canvas id="pix" width="200" height="200" role="img" aria-labelledby="pixlabel"></canvas>
+            <div id="pixside">
+              <div id="pixpal" role="group" aria-label="Colours"></div>
+              <div class="row"><button id="pixerase" type="button">Eraser</button><button id="pixclear" type="button">Clear</button><button id="pixrand" type="button">Randomise</button></div>
+              <div class="pixprevrow"><canvas id="pixprev" width="10" height="10" aria-hidden="true"></canvas><span class="note">This is how it looks small.</span></div>
+            </div>
+          </div>
+        </div>
         <div class="setrow"><span id="profmsg" class="note" aria-live="polite"></span><button id="profsave" type="button" class="go">Save</button></div>
       </section>
       <section>
         <h3>Look</h3>
-        <label class="setrow" for="theme"><span>Theme</span><select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option><option value="beans">Beans</option></select></label>
+        <label class="setrow" for="theme"><span>Theme</span><select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option><option value="beans">Beans</option><option value="sunset">Sunset</option></select></label>
       </section>
       <section>
         <h3>Sound</h3>

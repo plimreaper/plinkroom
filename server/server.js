@@ -3,9 +3,16 @@ const http = require('http');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8080;
-const HISTORY_MAX = 50;
+const HISTORY_MAX = 50;      // text messages replayed to someone who signs in
+const RECENT_MAX = 300;      // messages the server remembers (so they can be replied to, edited or deleted)
 const STATUSES = ['online', 'away', 'busy'];
-const NUDGE_GAP = 4500;
+const NUDGE_GAP = 4500;      // the app waits 5 s between nudges; 4.5 s here leaves room for network jitter
+const EDIT_MS = Number(process.env.EDIT_WINDOW_MS) || 4 * 60 * 1000; // messages can be edited for 4 minutes
+const EDIT_GRACE = Number(process.env.EDIT_WINDOW_MS) ? 0 : 10000;
+const INVITE_MS = Number(process.env.INVITE_MS) || 45000;
+const PIC_RE = /^[0-9a-f.]{100}$/; // 10 x 10 pixel picture, one colour code (0-f) per pixel, "." = empty
+const GAME_TYPES = ['connect4'];
+const RATE_MAX = Number(process.env.RATE_MAX) || 20; // messages per 5 seconds per connection
 
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -14,13 +21,145 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server, maxPayload: 1.6 * 1024 * 1024 });
 
 let nextId = 1;
-const users = new Map(); // ws -> {id,name,status,mood}
-const history = [];
+let nextMsg = 1;
+const users = new Map(); // ws -> {id,name,status,mood,pic,bio,ver}
+const recent = [];       // {mid,uid,name,kind,text,at,edited,deleted,reply}
 const clean = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n) : '');
-const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const send = (ws, o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 const broadcast = (o, except) => { for (const ws of users.keys()) if (ws !== except) send(ws, o); };
+const broadcastAll = (o) => { for (const ws of users.keys()) send(ws, o); };
 const list = () => [...users.values()];
+const entryOf = (ws) => [...users.entries()].find(([w]) => w === ws);
+const byId = (id) => { const e = [...users.entries()].find(([, v]) => v.id === id); return e ? { ws: e[0], u: e[1] } : null; };
+const findMsg = (mid) => recent.find((e) => e.mid === mid);
+const cleanPic = (v) => (typeof v === 'string' && PIC_RE.test(v) ? v : '');
 
+// ---------------- games ----------------
+const COLS = 7, ROWS = 6;
+const games = new Map();   // gid -> game
+const inGame = new Map();  // user id -> game
+const invites = new Map(); // gid -> {gid,from,to,game,timer}
+let nextGame = 1;
+
+const busy = (id) => inGame.has(id) || [...invites.values()].some((i) => i.from === id || i.to === id);
+const boardStr = (g) => g.board.join('');
+const other = (g, id) => (g.ids.R === id ? g.ids.Y : g.ids.R);
+const colorOf = (g, id) => (g.ids.R === id ? 'R' : g.ids.Y === id ? 'Y' : null);
+
+function winLine(board, r, c, color) {
+  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const line = [[r, c]];
+    for (const s of [1, -1]) {
+      let rr = r + dr * s, cc = c + dc * s;
+      while (rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS && board[rr * COLS + cc] === color) { line.push([rr, cc]); rr += dr * s; cc += dc * s; }
+    }
+    if (line.length >= 4) return line;
+  }
+  return null;
+}
+
+function startGame(g, rematch) {
+  g.board = Array(ROWS * COLS).fill('.');
+  g.over = false; g.winner = null; g.rematch = new Set();
+  g.turn = g.starter;
+  for (const color of ['R', 'Y']) {
+    const me = byId(g.ids[color]), opp = byId(g.ids[color === 'R' ? 'Y' : 'R']);
+    if (!me || !opp) continue;
+    send(me.ws, { t: 'game-start', gid: g.gid, game: g.type, you: color, opp: { id: opp.u.id, name: opp.u.name, pic: opp.u.pic }, turn: g.turn, board: boardStr(g), rematch: !!rematch });
+  }
+}
+
+function endGame(g, leaverId, why) {
+  games.delete(g.gid);
+  inGame.delete(g.ids.R); inGame.delete(g.ids.Y);
+  const leaver = byId(leaverId);
+  const oppId = other(g, leaverId);
+  const opp = byId(oppId);
+  if (opp) send(opp.ws, { t: 'game-ended', gid: g.gid, reason: why || 'left', name: leaver ? leaver.u.name : '' });
+}
+
+function dropInvite(inv) { clearTimeout(inv.timer); invites.delete(inv.gid); }
+
+function handleGame(ws, u, m, now) {
+  if (m.t === 'game-invite') {
+    const target = byId(m.to);
+    const decline = (reason) => send(ws, { t: 'game-decline', from: m.to, name: target ? target.u.name : '', reason });
+    if (!GAME_TYPES.includes(m.game) || !target || target.u.id === u.id) return decline('offline');
+    if (!u.ver || !target.u.ver || u.ver !== target.u.ver) return decline('version');
+    if (busy(u.id)) return decline('selfbusy');
+    if (busy(target.u.id)) return decline('busy');
+    const inv = { gid: nextGame++, from: u.id, to: target.u.id, game: m.game, timer: null };
+    inv.timer = setTimeout(() => {
+      if (!invites.has(inv.gid)) return;
+      invites.delete(inv.gid);
+      const a = byId(inv.from), b = byId(inv.to);
+      if (a) send(a.ws, { t: 'game-decline', gid: inv.gid, from: inv.to, name: b ? b.u.name : '', reason: 'noanswer' });
+      if (b) send(b.ws, { t: 'game-invite-cancel', gid: inv.gid, name: a ? a.u.name : '', reason: 'expired' });
+    }, INVITE_MS);
+    invites.set(inv.gid, inv);
+    send(ws, { t: 'game-invite-sent', gid: inv.gid, to: target.u.id, name: target.u.name, game: inv.game });
+    send(target.ws, { t: 'game-invite', gid: inv.gid, from: u.id, name: u.name, game: inv.game });
+  } else if (m.t === 'game-cancel') {
+    const inv = invites.get(m.gid);
+    if (!inv || inv.from !== u.id) return;
+    dropInvite(inv);
+    const b = byId(inv.to);
+    if (b) send(b.ws, { t: 'game-invite-cancel', gid: inv.gid, name: u.name, reason: 'cancelled' });
+  } else if (m.t === 'game-decline') {
+    const inv = invites.get(m.gid);
+    if (!inv || inv.to !== u.id) return;
+    dropInvite(inv);
+    const a = byId(inv.from);
+    if (a) send(a.ws, { t: 'game-decline', gid: inv.gid, from: u.id, name: u.name, reason: 'declined' });
+  } else if (m.t === 'game-accept') {
+    const inv = invites.get(m.gid);
+    if (!inv || inv.to !== u.id) return;
+    dropInvite(inv);
+    const a = byId(inv.from);
+    if (!a) { send(ws, { t: 'game-invite-cancel', gid: inv.gid, name: '', reason: 'cancelled' }); return; }
+    if (inGame.has(a.u.id) || inGame.has(u.id)) return;
+    const g = { gid: inv.gid, type: inv.game, ids: { R: a.u.id, Y: u.id }, board: [], over: false, winner: null, turn: 'R', starter: Math.random() < 0.5 ? 'R' : 'Y', rematch: new Set() };
+    games.set(g.gid, g); inGame.set(a.u.id, g); inGame.set(u.id, g);
+    startGame(g, false);
+  } else {
+    const g = inGame.get(u.id);
+    if (!g || g.gid !== m.gid) return;
+    if (m.t === 'game-move') {
+      const color = colorOf(g, u.id);
+      if (g.over || color !== g.turn || !Number.isInteger(m.col) || m.col < 0 || m.col >= COLS) return;
+      let row = -1;
+      for (let r = ROWS - 1; r >= 0; r--) if (g.board[r * COLS + m.col] === '.') { row = r; break; }
+      if (row < 0) return; // column full
+      g.board[row * COLS + m.col] = color;
+      const line = winLine(g.board, row, m.col, color);
+      const full = g.board.slice(0, COLS).every((x) => x !== '.');
+      let status = 'play';
+      if (line) { status = 'win'; g.over = true; g.winner = color; }
+      else if (full) { status = 'draw'; g.over = true; }
+      else g.turn = color === 'R' ? 'Y' : 'R';
+      const out = { t: 'game-update', gid: g.gid, board: boardStr(g), last: { r: row, c: m.col }, by: color, turn: g.turn, status };
+      if (line) out.line = line;
+      for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+    } else if (m.t === 'game-rematch') {
+      if (!g.over) return;
+      g.rematch.add(u.id);
+      const opp = byId(other(g, u.id));
+      if (opp) send(opp.ws, { t: 'game-rematch', gid: g.gid, from: u.id });
+      if (g.rematch.has(g.ids.R) && g.rematch.has(g.ids.Y)) {
+        g.starter = g.winner ? (g.winner === 'R' ? 'Y' : 'R') : (g.starter === 'R' ? 'Y' : 'R'); // the loser starts; after a draw it alternates
+        startGame(g, true);
+      }
+    } else if (m.t === 'game-chat') {
+      const text = clean(m.text, 200);
+      const opp = byId(other(g, u.id));
+      if (text && opp) send(opp.ws, { t: 'game-chat', gid: g.gid, name: u.name, text });
+    } else if (m.t === 'game-leave') {
+      endGame(g, u.id, 'left');
+    }
+  }
+}
+
+// ---------------- connections ----------------
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -31,15 +170,17 @@ wss.on('connection', (ws) => {
     if (!m || typeof m.t !== 'string') return;
     const now = Date.now();
     stamps = stamps.filter((s) => now - s < 5000);
-    if (stamps.length >= 20) return; // rate limit
+    if (stamps.length >= RATE_MAX) return; // rate limit
     stamps.push(now);
 
     if (m.t === 'join') {
       if (users.has(ws)) return;
       let name = clean(m.name, 20) || 'Guest' + (100 + Math.floor(Math.random() * 900));
       if (list().some((u) => u.name.toLowerCase() === name.toLowerCase())) name = name.slice(0, 16) + '_' + (nextId % 100);
-      const u = { id: nextId++, name, status: STATUSES.includes(m.status) ? m.status : 'online', mood: clean(m.mood, 40) };
+      const u = { id: nextId++, name, status: STATUSES.includes(m.status) ? m.status : 'online', mood: clean(m.mood, 40), pic: cleanPic(m.pic), bio: clean(m.bio, 200), ver: clean(m.ver, 20) };
       users.set(ws, u);
+      const history = recent.filter((e) => e.kind === 'text' && !e.deleted).slice(-HISTORY_MAX)
+        .map((e) => { const h = { id: e.uid, mid: e.mid, name: e.name, text: e.text, at: e.at }; if (e.edited) h.edited = true; if (e.reply) h.reply = e.reply; return h; });
       send(ws, { t: 'welcome', you: u, users: list(), history });
       broadcast({ t: 'joined', user: u }, ws);
       return;
@@ -54,22 +195,49 @@ wss.on('connection', (ws) => {
         media = { kind: m.media.src.startsWith('data:video') ? 'video' : 'image', src: m.media.src };
       }
       if (!text && !media) return;
-      const msg = { t: 'chat', id: u.id, name: u.name, text, at: now };
+      let reply = null;
+      if (Number.isInteger(m.replyTo)) { // the server writes the quote itself, so it cannot be faked
+        const o = findMsg(m.replyTo);
+        if (o) reply = { mid: o.mid, name: o.name, snippet: o.deleted ? 'message deleted' : o.kind === 'text' ? o.text.slice(0, 80) : o.kind === 'video' ? 'Video' : 'Picture' };
+      }
+      const mid = nextMsg++;
+      recent.push({ mid, uid: u.id, name: u.name, kind: media ? media.kind : 'text', text, at: now, edited: false, deleted: false, reply });
+      if (recent.length > RECENT_MAX) recent.shift();
+      const msg = { t: 'chat', id: u.id, mid, name: u.name, text, at: now };
       if (media) msg.media = media;
-      else { history.push(msg); if (history.length > HISTORY_MAX) history.shift(); } // pictures/videos are not kept
+      if (reply) msg.reply = reply;
       broadcast(msg, ws);
+      send(ws, { t: 'sent', tmp: typeof m.tmp === 'string' ? m.tmp.slice(0, 24) : '', mid, at: now });
+    } else if (m.t === 'edit') {
+      const e = findMsg(m.mid);
+      const fail = (reason) => send(ws, { t: 'edit-fail', mid: m.mid, reason });
+      if (!e || e.deleted) return fail('gone');
+      if (e.uid !== u.id) return fail('notyours');
+      if (e.kind !== 'text') return fail('media');
+      if (now - e.at > EDIT_MS + EDIT_GRACE) return fail('late');
+      const text = clean(m.text, 500);
+      if (!text) return fail('empty');
+      e.text = text; e.edited = true;
+      broadcastAll({ t: 'edited', mid: e.mid, text });
+    } else if (m.t === 'delete') {
+      const e = findMsg(m.mid);
+      if (!e || e.deleted || e.uid !== u.id) return;
+      e.deleted = true; e.text = '';
+      for (const o of recent) if (o.reply && o.reply.mid === e.mid) o.reply = { ...o.reply, snippet: 'message deleted' };
+      broadcastAll({ t: 'deleted', mid: e.mid });
     } else if (m.t === 'nudge') {
-      // cooldown: the app waits 5 s between nudges; the server drops any that come too soon (4.5 s leaves room for network jitter)
       if (now - (ws.lastNudge || 0) < NUDGE_GAP) return;
       ws.lastNudge = now;
       broadcast({ t: 'nudge', id: u.id, name: u.name }, ws);
     } else if (m.t === 'profile') {
-      // change display name and status message without signing out
+      // change display name, status message, picture and bio without signing out
       const name = clean(m.name, 20), mood = clean(m.mood, 40);
       if (!name) { send(ws, { t: 'profile-result', ok: false, reason: 'empty' }); return; }
       if (list().some((x) => x !== u && x.name.toLowerCase() === name.toLowerCase())) { send(ws, { t: 'profile-result', ok: false, reason: 'taken' }); return; }
       const oldName = u.name;
       u.name = name; u.mood = mood;
+      if (typeof m.pic === 'string') u.pic = cleanPic(m.pic);
+      if (typeof m.bio === 'string') u.bio = clean(m.bio, 200);
       send(ws, { t: 'profile-result', ok: true, you: u });
       broadcast({ t: 'update', user: u, oldName }, ws);
     } else if (m.t === 'typing') {
@@ -80,7 +248,7 @@ wss.on('connection', (ws) => {
       broadcast({ t: 'update', user: u }, ws);
     } else if (m.t === 'call-offer' || m.t === 'call-answer' || m.t === 'call-decline' || m.t === 'call-end') {
       // calls: the server only passes the small setup messages along; the audio goes straight between the two apps
-      const target = [...users.entries()].find(([, v]) => v.id === m.to);
+      const target = byId(m.to);
       if (!target) { if (m.t === 'call-offer') send(ws, { t: 'call-decline', from: m.to, reason: 'offline' }); return; }
       const out = { t: m.t, from: u.id, name: u.name };
       if (m.t === 'call-offer' || m.t === 'call-answer') {
@@ -88,13 +256,24 @@ wss.on('connection', (ws) => {
         out.sdp = m.sdp;
       }
       if (m.t === 'call-decline' && typeof m.reason === 'string') out.reason = m.reason.slice(0, 20);
-      send(target[0], out);
+      send(target.ws, out);
+    } else if (m.t.startsWith('game-')) {
+      handleGame(ws, u, m, now);
     }
   });
 
   ws.on('close', () => {
     const u = users.get(ws);
-    if (u) { users.delete(ws); broadcast({ t: 'left', id: u.id, name: u.name }); }
+    if (!u) return;
+    // tidy up any invite or game this person was in
+    for (const inv of [...invites.values()]) {
+      if (inv.from === u.id) { dropInvite(inv); const b = byId(inv.to); if (b) send(b.ws, { t: 'game-invite-cancel', gid: inv.gid, name: u.name, reason: 'cancelled' }); }
+      else if (inv.to === u.id) { dropInvite(inv); const a = byId(inv.from); if (a) send(a.ws, { t: 'game-decline', gid: inv.gid, from: u.id, name: u.name, reason: 'offline' }); }
+    }
+    const g = inGame.get(u.id);
+    if (g) endGame(g, u.id, 'left');
+    users.delete(ws);
+    broadcast({ t: 'left', id: u.id, name: u.name });
   });
   ws.on('error', () => {});
 });

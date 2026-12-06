@@ -13,6 +13,26 @@
   } catch {}
   const saveSettings = () => store.set('plinkroom-settings', JSON.stringify(settings));
   let serverUrl = 'ws://localhost:8080';
+  let appVersion = 'dev';
+
+  // ---- profile pictures: 10 x 10 pixels, one colour code (0-f) per pixel, "." = empty ----
+  const PAL = ['#000000', '#ffffff', '#9aa3ad', '#e23a22', '#ff9a1f', '#f5d000', '#22b45a', '#1a8fe0', '#7a3fd0', '#ff6fb0', '#8a5a2b', '#ffd9b0', '#14a7a0', '#a8e063', '#6b1f2a', '#2b3a8c'];
+  const PIC_RE = /^[0-9a-f.]{100}$/;
+  const hasPic = (p) => typeof p === 'string' && PIC_RE.test(p) && /[^.]/.test(p);
+  const myProfile = { pic: '', bio: '' };
+  try {
+    const sp = JSON.parse(store.get('plinkroom-profile', '{}'));
+    if (typeof sp.pic === 'string' && (sp.pic === '' || PIC_RE.test(sp.pic))) myProfile.pic = sp.pic;
+    if (typeof sp.bio === 'string') myProfile.bio = sp.bio.slice(0, 200);
+  } catch {}
+  function paintPic(cv, pic) {
+    const g = cv.getContext('2d'); g.clearRect(0, 0, 10, 10);
+    for (let i = 0; i < 100; i++) { const ch = pic[i]; if (ch !== '.') { g.fillStyle = PAL[parseInt(ch, 16)]; g.fillRect(i % 10, Math.floor(i / 10), 1, 1); } }
+  }
+  function avatar(pic, px) {
+    if (hasPic(pic)) { const cv = el('canvas', 'av'); cv.width = cv.height = 10; cv.style.width = cv.style.height = px + 'px'; cv.setAttribute('aria-hidden', 'true'); paintPic(cv, pic); return cv; }
+    const o = el('div', 'orb'); o.style.width = o.style.height = px + 'px'; o.setAttribute('aria-hidden', 'true'); return o;
+  }
 
   let me = null, ws = null, users = [], typers = {}, soundOn = true, ac = null, retry = 0, retryTimer = null, joined = false, loginInfo = null, closing = false;
 
@@ -85,30 +105,188 @@ function mediaEl(md){
 }
 
   function scrollDown() { const m = $('#msgs'); m.scrollTop = m.scrollHeight; }
-  function addMsg(own, name, text, media) {
+  // ---- messages: reply, edit (4 minutes), delete ----
+  const EDIT_MS = 4 * 60 * 1000;
+  let tmpSeq = 0, replyTo = null;
+  const pendingMsgs = {};
+  const snippetOf = (text, kind) => (kind === 'video' ? 'Video' : kind === 'image' ? 'Picture' : text.slice(0, 80));
+  const msgEl = (mid) => document.querySelector('#msgs .msg[data-mid="' + mid + '"]');
+
+  function quoteEl(r) {
+    const q = el('div', 'q'); q.dataset.mid = r.mid; q.tabIndex = 0; q.setAttribute('role', 'button'); q.setAttribute('aria-label', 'Go to the message from ' + r.name);
+    q.appendChild(el('span', 'qn', r.name)); q.appendChild(el('span', 'qt', r.snippet));
+    const go = () => { const t = msgEl(r.mid); if (!t) return; t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1400); };
+    q.addEventListener('click', go);
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    return q;
+  }
+  function fillBody(m, text, media) {
+    const b = m.querySelector('.mb'); b.textContent = '';
+    rich(b, text);
+    const mm = mediaEl(media); if (mm) { mm.addEventListener('load', scrollDown); mm.addEventListener('loadedmetadata', scrollDown); b.appendChild(mm); }
+    if (m.dataset.edited === '1') b.appendChild(el('span', 'ed', ' (edited)'));
+  }
+  function refreshTools(m) {
+    const ed = m.querySelector('.mt-edit'); if (!ed) return;
+    const born = +m.dataset.born || 0;
+    ed.hidden = !(m.dataset.kind === 'text' && !m.classList.contains('gone') && born && Date.now() - born < EDIT_MS);
+  }
+  function attachTools(m, own) {
+    if (m.querySelector('.mtools')) return;
+    const t = el('div', 'mtools'); t.setAttribute('role', 'toolbar'); t.setAttribute('aria-label', 'Message actions');
+    const mk = (label, cls, fn) => { const b = el('button', 'mt ' + cls, label); b.type = 'button'; b.addEventListener('click', fn); t.appendChild(b); return b; };
+    mk('Reply', '', () => startReply(m));
+    if (own) { mk('Edit', 'mt-edit', () => startEdit(m)); mk('Delete', '', () => askDelete(m, t)); }
+    m.appendChild(t); refreshTools(m);
+  }
+  function addMsg(own, name, text, media, meta) {
+    meta = meta || {};
     const m = el('div', 'msg' + (own ? ' me' : ''));
-    if (!own) m.appendChild(el('div', 'n', name));
-    var b = el('div', ''); rich(b, text); var mm = mediaEl(media); if (mm) { mm.addEventListener('load', scrollDown); mm.addEventListener('loadedmetadata', scrollDown); b.appendChild(mm); }
-    m.appendChild(b);
-    $('#msgs').appendChild(m); scrollDown();
+    m.dataset.name = name; m.dataset.text = text || ''; m.dataset.kind = media ? media.kind : 'text';
+    if (meta.mid != null) m.dataset.mid = meta.mid;
+    if (meta.edited) m.dataset.edited = '1';
+    if (meta.reply) m.appendChild(quoteEl(meta.reply));
+    if (!own) {
+      const n = el('div', 'n'); const u = meta.uid != null ? users.find((x) => x.id === meta.uid) : null;
+      if (u && hasPic(u.pic)) n.appendChild(avatar(u.pic, 16));
+      n.appendChild(document.createTextNode(name)); m.appendChild(n);
+    }
+    m.appendChild(el('div', 'mb'));
+    fillBody(m, text, media);
+    $('#msgs').appendChild(m);
+    if (meta.mid != null) attachTools(m, own);
+    ['mouseenter', 'mousemove', 'focusin'].forEach((ev) => m.addEventListener(ev, () => refreshTools(m)));
+    scrollDown(); return m;
+  }
+  function startReply(m) {
+    replyTo = { mid: +m.dataset.mid, name: m.dataset.name, snippet: snippetOf(m.dataset.text, m.dataset.kind) };
+    $('#replyname').textContent = replyTo.name; $('#replytxt').textContent = replyTo.snippet || '';
+    $('#replybar').hidden = false; $('#text').focus();
+  }
+  function clearReply() { replyTo = null; $('#replybar').hidden = true; }
+  function startEdit(m) {
+    if (m.querySelector('.edit')) return;
+    const b = m.querySelector('.mb'); b.hidden = true;
+    const f = el('div', 'edit'), ta = el('textarea'), row = el('div', 'row'), ok = el('button', 'go', 'Save'), no = el('button', '', 'Cancel');
+    ta.maxLength = 500; ta.value = m.dataset.text || ''; ta.setAttribute('aria-label', 'Edit message'); ok.type = 'button'; no.type = 'button';
+    row.append(ok, no); f.append(ta, row); m.insertBefore(f, m.querySelector('.mtools'));
+    const close = () => { clearTimeout(m.__editTimer); f.remove(); b.hidden = false; m.__closeEdit = null; };
+    m.__closeEdit = close;
+    const save = () => {
+      const t = ta.value.trim();
+      if (!t || t === m.dataset.text) { close(); return; }
+      ok.disabled = true; sendJ({ t: 'edit', mid: +m.dataset.mid, text: t });
+      m.__editTimer = setTimeout(() => { close(); addSys('The server did not answer the edit. It may need updating.'); }, 4000);
+    };
+    ok.addEventListener('click', save); no.addEventListener('click', close);
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    });
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+  function askDelete(m, t) {
+    t.textContent = ''; t.appendChild(el('span', 'dq', 'Delete?'));
+    const y = el('button', 'mt danger', 'Yes'), n = el('button', 'mt', 'No'); y.type = 'button'; n.type = 'button';
+    y.addEventListener('click', () => { y.disabled = true; sendJ({ t: 'delete', mid: +m.dataset.mid }); });
+    n.addEventListener('click', () => { t.remove(); attachTools(m, true); });
+    t.append(y, n); n.focus();
+  }
+  function onSent(m) {
+    const e = pendingMsgs[m.tmp]; if (!e) return;
+    delete pendingMsgs[m.tmp];
+    e.dataset.mid = m.mid; e.dataset.born = Date.now(); attachTools(e, true);
+  }
+  function onEdited(m) {
+    const e = msgEl(m.mid); if (!e) return;
+    if (e.__closeEdit) e.__closeEdit();
+    e.dataset.text = m.text; e.dataset.edited = '1'; fillBody(e, m.text);
+  }
+  function onEditFail(m) {
+    const e = msgEl(m.mid); if (e && e.__closeEdit) e.__closeEdit();
+    addSys(m.reason === 'late' ? 'You can only edit a message for 4 minutes after sending it.' : 'That message cannot be edited.');
+  }
+  function onDeleted(mid) {
+    const e = msgEl(mid);
+    if (e) {
+      if (e.__closeEdit) e.__closeEdit();
+      e.classList.add('gone'); e.dataset.text = '';
+      const t = e.querySelector('.mtools'); if (t) t.remove();
+      const b = e.querySelector('.mb'); b.hidden = false; b.textContent = ''; b.appendChild(el('i', '', 'message deleted'));
+    }
+    document.querySelectorAll('#msgs .q[data-mid="' + mid + '"] .qt').forEach((x) => { x.textContent = 'message deleted'; });
+    if (replyTo && replyTo.mid === mid) clearReply();
+  }
+  function sendMsg(text, media) {
+    const tmp = 'm' + (++tmpSeq), rp = replyTo; clearReply();
+    pendingMsgs[tmp] = addMsg(true, me.name, text, media, { reply: rp });
+    const out = { t: 'chat', text, tmp }; if (media) out.media = media; if (rp) out.replyTo = rp.mid;
+    sendJ(out);
   }
   function addSys(text) { $('#msgs').appendChild(el('div', 'sys', text)); scrollDown(); }
+  const statusLabel = (st) => ({ online: 'Online', away: 'Away', busy: 'Busy' }[st] || 'Online');
+  const statusClass = (st) => (['online', 'away', 'busy'].includes(st) ? st : 'online');
+  function renderMe() {
+    if (!me) return;
+    const slot = $('#meav'); slot.textContent = ''; slot.appendChild(avatar(me.pic, 34));
+  }
   function renderBuddies() {
     const box = $('#buddies'); box.textContent = '';
     box.appendChild(el('h3', '', 'Online (' + users.length + ')'));
     users.forEach((u) => {
-      const c = el('div', 'chip');
-      c.appendChild(el('span', 'dot ' + (['online', 'away', 'busy'].includes(u.status) ? u.status : 'online')));
-      const t = el('div'); t.appendChild(el('b', '', u.name + (me && u.id === me.id ? ' (you)' : '')));
+      const c = el('div', 'chip'); c.tabIndex = 0; c.setAttribute('role', 'button'); c.setAttribute('aria-label', 'Open the profile of ' + u.name);
+      const w = el('span', 'avw'); w.appendChild(avatar(u.pic, 28)); w.appendChild(el('span', 'dot ' + statusClass(u.status))); c.appendChild(w);
+      const t = el('div', 'ct'); t.appendChild(el('b', '', u.name + (me && u.id === me.id ? ' (you)' : '')));
       t.appendChild(el('span', 'm', u.mood || ''));
       c.appendChild(t);
       if (me && u.id !== me.id) {
         const b = el('button', 'callbtn', 'Call'); b.type = 'button'; b.disabled = !!call; b.setAttribute('aria-label', 'Call ' + u.name);
-        b.addEventListener('click', () => startCall(u)); c.appendChild(b);
+        b.addEventListener('click', (e) => { e.stopPropagation(); startCall(u); }); c.appendChild(b);
       }
+      const open = () => openCard(u.id);
+      c.addEventListener('click', open);
+      c.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === c) { e.preventDefault(); open(); } });
       box.appendChild(c);
     });
+    renderMe();
+    if (!$('#pcard').hidden) renderCard();
   }
+
+  // ---- profile card ----
+  let cardId = null, cardFocus = null;
+  function renderCard() {
+    const u = users.find((x) => x.id === cardId), self = !!(me && cardId === me.id);
+    const av = $('#cardav'), btns = $('#cardbtns'); av.textContent = ''; btns.textContent = '';
+    const closeBtn = el('button', '', 'Close'); closeBtn.type = 'button'; closeBtn.addEventListener('click', closeCard);
+    if (!u) {
+      $('#cardname').textContent = 'Signed out'; $('#cardstatus').textContent = ''; const bio = $('#cardbio'); bio.textContent = 'This person has left.'; bio.className = 'empty';
+      av.appendChild(avatar('', 112)); btns.appendChild(closeBtn); return;
+    }
+    av.appendChild(avatar(u.pic, 112));
+    $('#cardname').textContent = u.name + (self ? ' (you)' : '');
+    const st = $('#cardstatus'); st.textContent = ''; st.appendChild(el('span', 'dot ' + statusClass(u.status))); st.appendChild(document.createTextNode(statusLabel(u.status) + (u.mood ? ' - ' + u.mood : '')));
+    const bio = $('#cardbio'); bio.textContent = u.bio || (self ? 'You have not written a bio yet.' : 'No bio yet.'); bio.className = u.bio ? '' : 'empty';
+    if (self) {
+      const e = el('button', 'go', 'Edit profile'); e.type = 'button'; e.addEventListener('click', () => { closeCard(); openSettings(); }); btns.appendChild(e);
+    } else {
+      const c = el('button', '', 'Call'); c.type = 'button'; c.disabled = !!call; c.addEventListener('click', () => { closeCard(); startCall(u); }); btns.appendChild(c);
+      Object.keys(GAMES).forEach((key) => {
+        const p = el('button', 'go', 'Play ' + GAMES[key].name); p.type = 'button'; p.disabled = gameBusy();
+        p.addEventListener('click', () => { closeCard(); sendInvite(u, key); }); btns.appendChild(p);
+      });
+    }
+    btns.appendChild(closeBtn);
+  }
+  function openCard(id) {
+    cardId = id; cardFocus = document.activeElement; renderCard();
+    $('#pcard').hidden = false; $('#app').inert = true;
+    const first = $('#cardbtns button:not(:disabled)'); if (first) first.focus();
+  }
+  function closeCard() {
+    $('#pcard').hidden = true; $('#app').inert = false;
+    if (cardFocus && cardFocus.focus && document.contains(cardFocus)) cardFocus.focus();
+  }
+
   function renderTyping() {
     const n = Object.values(typers);
     $('#typing').textContent = n.length ? n.slice(0, 3).join(', ') + (n.length > 1 ? ' are typing...' : ' is typing...') : '';
@@ -139,6 +317,7 @@ function mediaEl(md){
         $('#signin button.go').disabled = false; return;
       }
       if (call) endCall('Call ended: you lost connection to the server.', false);
+      gameConnectionLost();
       setConn('Disconnected. Reconnecting...');
       users = []; renderBuddies();
       retryTimer = setTimeout(() => connect(serverUrl), Math.min(15000, 1000 * 2 ** retry++));
@@ -155,7 +334,7 @@ function mediaEl(md){
       $('#mystatus').value = me.status;
       if (first) {
         addSys('You are now in The Lounge.');
-        m.history.forEach((h) => addMsg(false, h.name, h.text));
+        m.history.forEach((h) => addMsg(false, h.name, h.text, null, { mid: h.mid, uid: h.id, reply: h.reply, edited: h.edited }));
         sfx.hi();
       } else addSys('Reconnected.');
       renderBuddies();
@@ -168,9 +347,22 @@ function mediaEl(md){
     if (m.t === 'left') { users = users.filter((u) => u.id !== m.id); delete typers[m.id]; renderBuddies(); renderTyping(); addSys(m.name + ' signed out.'); sfx.bye(); }
     else if (m.t === 'update') { users = users.map((u) => (u.id === m.user.id ? m.user : u)); renderBuddies(); if (m.oldName && m.oldName !== m.user.name) addSys(m.oldName + ' is now ' + m.user.name + '.'); }
     else if (m.t === 'profile-result') onProfileResult(m);
-    else if (m.t === 'chat') { delete typers[m.id]; renderTyping(); addMsg(false, m.name, m.text, m.media); sfx.recv(); window.plink.win('flash'); }
+    else if (m.t === 'chat') { delete typers[m.id]; renderTyping(); addMsg(false, m.name, m.text, m.media, { mid: m.mid, uid: m.id, reply: m.reply }); sfx.recv(); window.plink.win('flash'); }
     else if (m.t === 'nudge') { addSys(m.name + ' sent you a nudge!'); shake(); sfx.nudge(); }
     else if (m.t === 'typing') { if (m.on) typers[m.id] = m.name; else delete typers[m.id]; renderTyping(); }
+    else if (m.t === 'sent') onSent(m);
+    else if (m.t === 'edited') onEdited(m);
+    else if (m.t === 'edit-fail') onEditFail(m);
+    else if (m.t === 'deleted') onDeleted(m.mid);
+    else if (m.t === 'game-invite') onGameInvite(m);
+    else if (m.t === 'game-invite-sent') onGameInviteSent(m);
+    else if (m.t === 'game-invite-cancel') onGameInviteCancel(m);
+    else if (m.t === 'game-decline') onGameDecline(m);
+    else if (m.t === 'game-start') onGameStart(m);
+    else if (m.t === 'game-update') onGameUpdate(m);
+    else if (m.t === 'game-rematch') onGameRematch(m);
+    else if (m.t === 'game-chat') onGameChat(m);
+    else if (m.t === 'game-ended') onGameEnded(m);
   }
 
 
@@ -327,6 +519,163 @@ function mediaEl(md){
     });
   }
 
+  // ---- games (the server keeps the real board and checks every move) ----
+  const GAMES = { connect4: { name: 'Connect 4' } };
+  const COLS = 7, ROWS = 6;
+  let game = null, invite = null, leaveArm = 0;
+  const gameBusy = () => !!game || !!invite;
+
+  function invUI() {
+    const bar = $('#invbar'); bar.hidden = !invite;
+    renderBuddies();
+    if (!invite) return;
+    const name = GAMES[invite.game].name;
+    $('#invaccept').hidden = invite.dir !== 'in';
+    $('#invno').textContent = invite.dir === 'in' ? 'Decline' : 'Cancel';
+    $('#invno').disabled = invite.dir === 'out' && !invite.gid;
+    $('#invtxt').textContent = invite.dir === 'in' ? invite.peer.name + ' invited you to play ' + name + '.' : 'Waiting for ' + invite.peer.name + ' to accept ' + name + '...';
+  }
+  function sendInvite(u, key) {
+    if (gameBusy()) return;
+    invite = { dir: 'out', peer: { id: u.id, name: u.name }, game: key, gid: null };
+    sendJ({ t: 'game-invite', to: u.id, game: key }); invUI();
+  }
+  function onGameInvite(m) {
+    if (!GAMES[m.game] || game || invite) { sendJ({ t: 'game-decline', gid: m.gid }); return; }
+    invite = { dir: 'in', gid: m.gid, peer: { id: m.from, name: m.name }, game: m.game };
+    $('#invaccept').disabled = false; invUI(); tone([880, 660, 880], 'sine', 0.12, true); window.plink.win('flash');
+  }
+  function onGameInviteSent(m) { if (invite && invite.dir === 'out' && invite.peer.id === m.to) { invite.gid = m.gid; invUI(); } }
+  function onGameInviteCancel(m) {
+    if (!invite || invite.gid !== m.gid) return;
+    const n = invite.peer.name; invite = null; invUI();
+    addSys(m.reason === 'expired' ? 'The game invite from ' + n + ' expired.' : n + ' cancelled the game invite.');
+  }
+  function onGameDecline(m) {
+    if (!invite || invite.dir !== 'out') return;
+    const n = invite.peer.name; invite = null; invUI();
+    addSys({ declined: n + ' declined the game.', busy: n + ' is busy right now.', noanswer: n + ' did not answer the game invite.', offline: n + ' is not online.', selfbusy: 'Finish your current game first.',
+      version: n + ' is on a different version of Plinkroom. You both need the same version to play.' }[m.reason] || n + ' cannot play right now.');
+  }
+
+  function buildBoard() {
+    const bd = $('#board'); bd.textContent = '';
+    for (let c = 0; c < COLS; c++) {
+      const col = el('button', 'bcol'); col.type = 'button'; col.setAttribute('aria-label', 'Drop a piece in column ' + (c + 1));
+      for (let r = 0; r < ROWS; r++) col.appendChild(el('span', 'cell'));
+      col.addEventListener('click', () => dropCol(c));
+      bd.appendChild(col);
+    }
+  }
+  function dropCol(c) {
+    if (!game || game.over || game.ended || game.turn !== game.you) return;
+    if (game.board[c] !== '.') return;
+    sendJ({ t: 'game-move', gid: game.gid, col: c });
+  }
+  function renderBoard(anim) {
+    const cols = $('#board').children, g = game; if (!g) return;
+    const mine = !g.over && !g.ended && g.turn === g.you;
+    for (let c = 0; c < COLS; c++) {
+      const col = cols[c];
+      for (let r = 0; r < ROWS; r++) {
+        const ch = g.board[r * COLS + c], cell = col.children[r];
+        cell.className = 'cell' + (ch === 'R' ? ' r' : ch === 'Y' ? ' y' : ''); cell.style.removeProperty('--fall');
+      }
+      col.disabled = !mine || g.board[c] !== '.';
+    }
+    if (g.line) g.line.forEach(([r, c]) => cols[c].children[r].classList.add('win'));
+    if (anim && g.last) { const cell = cols[g.last.c].children[g.last.r]; cell.style.setProperty('--fall', g.last.r + 1); cell.classList.add('drop'); }
+  }
+  function renderGameUI() {
+    const g = game; if (!g) return;
+    let t;
+    if (g.ended) t = g.endNote;
+    else if (g.status === 'win') t = g.winner === g.you ? 'You win!' : g.opp.name + ' wins.';
+    else if (g.status === 'draw') t = 'It is a draw.';
+    else t = g.turn === g.you ? 'Your turn' : 'Waiting for ' + g.opp.name + '...';
+    $('#gstatus').textContent = t;
+    $('#gopp').textContent = 'vs ' + g.opp.name + ' - you are ' + (g.you === 'R' ? 'Red' : 'Yellow');
+    const rb = $('#grematch'); rb.hidden = !(g.over && !g.ended);
+    rb.disabled = g.rematchMe; rb.textContent = g.rematchMe ? 'Waiting for ' + g.opp.name + '...' : g.rematchOpp ? 'Accept rematch' : 'Rematch';
+    $('#gleave').textContent = g.ended || g.over ? 'Close' : 'Leave';
+    $('#gchattext').disabled = g.ended; $('#gchatform button').disabled = g.ended;
+  }
+  function addGameLine(text, sys, name) {
+    const log = $('#gchatlog'), d = el('div', sys ? 'gl sys' : 'gl');
+    if (!sys) { d.appendChild(el('b', '', name + ': ')); d.appendChild(document.createTextNode(text)); } else d.textContent = text;
+    log.appendChild(d); log.scrollTop = log.scrollHeight;
+  }
+  function onGameStart(m) {
+    invite = null;
+    game = { gid: m.gid, type: m.game, you: m.you, opp: m.opp, turn: m.turn, board: m.board, over: false, ended: false, status: 'play', line: null, last: null, winner: null, rematchMe: false, rematchOpp: false, endNote: '' };
+    $('#gamepanel').hidden = false; $('#chat').classList.add('ingame');
+    if (!m.rematch) {
+      $('#gchatlog').textContent = '';
+      const av = $('#gavatar'); av.textContent = ''; av.appendChild(avatar(m.opp.pic, 34));
+      addGameLine('Game started. ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
+      sfx.hi();
+    } else addGameLine('Rematch! ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
+    window.plink.win('flash');
+    invUI(); renderBoard(false); renderGameUI();
+  }
+  function onGameUpdate(m) {
+    if (!game || game.gid !== m.gid) return;
+    game.board = m.board; game.turn = m.turn; game.last = m.last; game.status = m.status; game.line = m.line || null;
+    if (m.status !== 'play') { game.over = true; game.winner = m.status === 'win' ? m.by : null; }
+    renderBoard(true); renderGameUI();
+    if (m.status === 'win') { if (m.by === game.you) sfx.hi(); else sfx.bye(); }
+    else if (m.status === 'draw') tone([523, 523], 'sine', 0.1, false);
+    else { tone([m.by === game.you ? 440 : 520], 'sine', 0.08); if (m.by !== game.you) window.plink.win('flash'); }
+  }
+  function onGameRematch(m) {
+    if (!game || game.gid !== m.gid) return;
+    game.rematchOpp = true; addGameLine(game.opp.name + ' wants a rematch.', true); renderGameUI();
+  }
+  function onGameChat(m) {
+    if (!game || game.gid !== m.gid) return;
+    addGameLine(m.text, false, m.name); sfx.recv(); window.plink.win('flash');
+  }
+  function onGameEnded(m) {
+    if (!game || game.gid !== m.gid) return;
+    game.ended = true; game.endNote = (m.name || 'Your opponent') + ' left the game.';
+    addGameLine(game.endNote, true); renderBoard(false); renderGameUI(); sfx.bye();
+  }
+  function closeGameUI() { game = null; $('#gamepanel').hidden = true; $('#chat').classList.remove('ingame'); invUI(); }
+  function leaveGame() {
+    if (!game) return;
+    if (!game.ended) { sendJ({ t: 'game-leave', gid: game.gid }); if (!game.over) addSys('You left the game.'); }
+    closeGameUI();
+  }
+  function gameConnectionLost() {
+    if (invite) { invite = null; invUI(); }
+    if (game && !game.ended) { game.ended = true; game.endNote = 'Connection lost.'; addGameLine('Connection lost, the game has ended.', true); renderBoard(false); renderGameUI(); }
+  }
+  function initGames() {
+    buildBoard();
+    $('#invaccept').addEventListener('click', () => { if (invite && invite.dir === 'in') { sendJ({ t: 'game-accept', gid: invite.gid }); $('#invaccept').disabled = true; } });
+    $('#invno').addEventListener('click', () => {
+      if (!invite) return;
+      if (invite.dir === 'in') { sendJ({ t: 'game-decline', gid: invite.gid }); addSys('You declined the game invite.'); }
+      else { if (!invite.gid) return; sendJ({ t: 'game-cancel', gid: invite.gid }); addSys('Game invite cancelled.'); }
+      invite = null; invUI();
+    });
+    $('#grematch').addEventListener('click', () => { if (!game || !game.over) return; game.rematchMe = true; sendJ({ t: 'game-rematch', gid: game.gid }); renderGameUI(); });
+    $('#gleave').addEventListener('click', () => {
+      if (!game) return;
+      if (game.ended || game.over || Date.now() < leaveArm) { leaveArm = 0; leaveGame(); return; }
+      leaveArm = Date.now() + 3000; $('#gleave').textContent = 'Sure? Click again'; setTimeout(() => { if (game) renderGameUI(); }, 3000);
+    });
+    $('#gchatform').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const box = $('#gchattext'), t = box.value.trim(); if (!t || !game || game.ended) return;
+      box.value = ''; sendJ({ t: 'game-chat', gid: game.gid, text: t }); addGameLine(t, false, 'You'); sfx.send();
+    });
+    [':)', ':D', ';)', ':P', '<3', 'gg', 'XD', 'oops'].forEach((e) => {
+      const b = el('button', '', e); b.type = 'button'; b.setAttribute('aria-label', 'Insert ' + e);
+      b.addEventListener('click', () => { const i = $('#gchattext'); i.value += e + ' '; i.focus(); }); $('#gemo').appendChild(b);
+    });
+  }
+
   // ---- nudge cooldown ----
   const NUDGE_COOLDOWN = 5000;
   let nudgeUntil = 0, nudgeTimer = null;
@@ -337,6 +686,53 @@ function mediaEl(md){
   }
 
   // ---- settings window ----
+  // ---- pixel picture editor ----
+  const pix = { cells: Array(100).fill('.'), color: '3', erase: false, drawing: false };
+  function pixDraw() {
+    const g = $('#pix').getContext('2d'), S = 20;
+    for (let i = 0; i < 100; i++) {
+      const x = (i % 10) * S, y = Math.floor(i / 10) * S, ch = pix.cells[i];
+      g.fillStyle = ch === '.' ? (((i % 10) + Math.floor(i / 10)) % 2 ? '#dfe4e8' : '#f6f8fa') : PAL[parseInt(ch, 16)];
+      g.fillRect(x, y, S, S);
+    }
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; g.beginPath();
+    for (let k = 0; k <= 10; k++) { g.moveTo(k * S + .5, 0); g.lineTo(k * S + .5, 200); g.moveTo(0, k * S + .5); g.lineTo(200, k * S + .5); }
+    g.stroke();
+    paintPic($('#pixprev'), pix.cells.join(''));
+  }
+  function pixAt(e) {
+    const r = $('#pix').getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / r.width * 10), y = Math.floor((e.clientY - r.top) / r.height * 10);
+    return x < 0 || y < 0 || x > 9 || y > 9 ? -1 : y * 10 + x;
+  }
+  function pixPaint(e) {
+    const i = pixAt(e); if (i < 0) return;
+    const v = pix.erase ? '.' : pix.color;
+    if (pix.cells[i] !== v) { pix.cells[i] = v; pixDraw(); }
+  }
+  function pixRandom() { // a mirrored pattern to start from
+    const hex = '0123456789abcdef', c1 = hex[Math.floor(Math.random() * 16)], c2 = hex[Math.floor(Math.random() * 16)], out = Array(100).fill('.');
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 5; x++) { const r = Math.random(), v = r < 0.45 ? c1 : r < 0.65 ? c2 : '.'; out[y * 10 + x] = v; out[y * 10 + 9 - x] = v; }
+    pix.cells = out; pixDraw();
+  }
+  function initPix() {
+    const pal = $('#pixpal');
+    PAL.forEach((col, i) => {
+      const b = el('button', 'sw' + (i === 3 ? ' on' : '')); b.type = 'button'; b.style.background = col; b.setAttribute('aria-label', 'Colour ' + (i + 1));
+      b.addEventListener('click', () => { pix.color = '0123456789abcdef'[i]; pix.erase = false; $('#pixerase').classList.remove('on'); pal.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); });
+      pal.appendChild(b);
+    });
+    const cv = $('#pix');
+    cv.addEventListener('pointerdown', (e) => { e.preventDefault(); cv.setPointerCapture(e.pointerId); pix.drawing = true; pixPaint(e); });
+    cv.addEventListener('pointermove', (e) => { if (pix.drawing) pixPaint(e); });
+    const end = () => { pix.drawing = false; };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    $('#pixerase').addEventListener('click', function () { pix.erase = !pix.erase; this.classList.toggle('on', pix.erase); });
+    $('#pixclear').addEventListener('click', () => { pix.cells = Array(100).fill('.'); pixDraw(); });
+    $('#pixrand').addEventListener('click', pixRandom);
+    pixDraw();
+  }
+
   let lastFocus = null, profTimer = null;
   const profMsg = (t) => { $('#profmsg').textContent = t; };
   function refreshSettings() {
@@ -346,6 +742,9 @@ function mediaEl(md){
     $('#server').value = serverUrl;
     $('#setname').disabled = $('#setmood').disabled = $('#profsave').disabled = !joined;
     $('#setname').value = joined ? me.name : ''; $('#setmood').value = joined ? (me.mood || '') : '';
+    $('#setbio').disabled = !joined; $('#setbio').value = joined ? (me.bio || '') : '';
+    $('#pixwrap').inert = !joined;
+    pix.cells = joined && hasPic(me.pic) ? me.pic.split('') : Array(100).fill('.'); pixDraw();
     profMsg(joined ? '' : 'Sign in first to change your name and status message.');
   }
   function openSettings() {
@@ -361,13 +760,16 @@ function mediaEl(md){
     if (m.ok) {
       me = m.you; users = users.map((u) => (u.id === me.id ? me : u));
       $('#myname').textContent = me.name; $('#mymood').textContent = me.mood || '';
-      if (loginInfo) loginInfo = { ...loginInfo, name: me.name, mood: me.mood };
+      if (loginInfo) loginInfo = { ...loginInfo, name: me.name, mood: me.mood, pic: me.pic || '', bio: me.bio || '' };
+      myProfile.pic = me.pic || ''; myProfile.bio = me.bio || '';
+      store.set('plinkroom-profile', JSON.stringify(myProfile));
       store.set('plinkroom-name', me.name);
       renderBuddies(); profMsg('Saved.');
     } else profMsg(m.reason === 'taken' ? 'That name is already taken.' : 'Please enter a name.');
   }
   function initSettings() {
     $('#theme').addEventListener('change', function () { setTheme(this.value); });
+    initPix();
     $('#gear').addEventListener('click', openSettings);
     $('#signset').addEventListener('click', openSettings);
     $('#setclose').addEventListener('click', closeSettings);
@@ -387,8 +789,9 @@ function mediaEl(md){
       if (!joined) return;
       const name = $('#setname').value.trim(), mood = $('#setmood').value.trim();
       if (!name) { profMsg('Please enter a name.'); return; }
-      if (name === me.name && mood === (me.mood || '')) { profMsg('Nothing changed.'); return; }
-      profMsg('Saving...'); sendJ({ t: 'profile', name, mood });
+      const bio = $('#setbio').value.trim(), pic = pix.cells.every((c) => c === '.') ? '' : pix.cells.join('');
+      if (name === me.name && mood === (me.mood || '') && bio === (me.bio || '') && pic === (me.pic || '')) { profMsg('Nothing changed.'); return; }
+      profMsg('Saving...'); sendJ({ t: 'profile', name, mood, pic, bio });
       clearTimeout(profTimer);
       profTimer = setTimeout(() => profMsg('No answer from the server. It may need updating to the newest version.'), 4000);
     });
@@ -398,7 +801,9 @@ function mediaEl(md){
       serverUrl = v; store.set('plinkroom-server', v);
       note.textContent = joined ? 'Saved. Used the next time you sign in or reconnect.' : 'Saved.';
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#settings').hidden) closeSettings(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#settings').hidden) closeSettings(); else if (e.key === 'Escape' && !$('#pcard').hidden) closeCard(); });
+    $('#pcard').addEventListener('mousedown', (e) => { if (e.target === $('#pcard')) closeCard(); });
+    $('#me').addEventListener('click', () => { if (me) openCard(me.id); });
   }
 
   // ---- actions ----
@@ -432,8 +837,7 @@ function mediaEl(md){
         src = await readURL(file);
       } else src = await shrink(file);
       const media = { kind: vid ? 'video' : 'image', src };
-      addMsg(true, me.name, '', media); sfx.send();
-      sendJ({ t: 'chat', text: '', media });
+      sendMsg('', media); sfx.send();
     } catch { addSys('Could not read that file.'); }
   }
 
@@ -481,8 +885,7 @@ function mediaEl(md){
     let src = cv.toDataURL('image/png');
     if (src.length > 1300000) src = cv.toDataURL('image/jpeg', 0.8);
     const media = { kind: 'image', src };
-    addMsg(true, me.name, '', media); sfx.send();
-    sendJ({ t: 'chat', text: '', media });
+    sendMsg('', media); sfx.send();
     closePad();
   }
   function initPad() {
@@ -511,8 +914,7 @@ function mediaEl(md){
     if (e) e.preventDefault();
     const box = $('#text'), t = box.value.trim(); if (!t) return;
     box.value = '';
-    addMsg(true, me.name, t); sfx.send();
-    sendJ({ t: 'chat', text: t });
+    sendMsg(t); sfx.send();
     clearTimeout(typingTimer); isTyping = false; sendJ({ t: 'typing', on: false });
   }
   function signIn(e) {
@@ -521,7 +923,7 @@ function mediaEl(md){
     const url = serverUrl;
     if (!/^wss?:\/\//.test(url)) { $('#signerr').textContent = 'The server address must start with wss:// or ws://. Fix it in Settings.'; return; }
     const name = $('#name').value.trim(); store.set('plinkroom-name', name);
-    loginInfo = { name, mood: $('#mood').value.trim(), status: $('#status').value };
+    loginInfo = { name, mood: $('#mood').value.trim(), status: $('#status').value, pic: myProfile.pic, bio: myProfile.bio, ver: appVersion };
     $('#signin button.go').disabled = true;
     connect(url);
   }
@@ -534,6 +936,8 @@ function mediaEl(md){
     initPad();
     initCalls();
     initSettings();
+    initGames();
+    $('#replyx').addEventListener('click', clearReply);
     $('#attach').addEventListener('click', () => $('#file').click());
     $('#file').addEventListener('change', function () { const f = this.files[0]; this.value = ''; attach(f); });
     $('#nudge').addEventListener('click', () => {
@@ -552,7 +956,7 @@ function mediaEl(md){
     });
     setTheme(store.get('plinkroom-theme', 'aqua'));
     $('#name').value = store.get('plinkroom-name', '');
-    try { const v = await window.plink.version(); $('#title').textContent = 'Plinkroom ' + v; $('#setver').textContent = 'Version ' + v; } catch {}
+    try { const v = await window.plink.version(); $('#title').textContent = 'Plinkroom ' + v; $('#setver').textContent = 'Version ' + v; appVersion = String(v); } catch {}
     window.plink.onUpdate((v) => { $('#upd').hidden = false; $('#upd').textContent = 'Update ' + v + ' ready: restart'; });
     $('#upd').addEventListener('click', () => window.plink.installUpdate());
     window.plink.onUpdateStatus((t) => { $('#updstatus').textContent = t; });
