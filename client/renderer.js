@@ -15,9 +15,10 @@
   let serverUrl = 'ws://localhost:8080';
   let appVersion = 'dev';
 
-  // ---- profile pictures: 10 x 10 pixels, one colour code (0-f) per pixel, "." = empty ----
+  // ---- profile pictures: 32 x 32 pixels (older 10 x 10 pictures still show), one colour code (0-f) per pixel, "." = empty ----
   const PAL = ['#000000', '#ffffff', '#9aa3ad', '#e23a22', '#ff9a1f', '#f5d000', '#22b45a', '#1a8fe0', '#7a3fd0', '#ff6fb0', '#8a5a2b', '#ffd9b0', '#14a7a0', '#a8e063', '#6b1f2a', '#2b3a8c'];
-  const PIC_RE = /^[0-9a-f.]{100}$/;
+  const PIC_N = 32;
+  const PIC_RE = /^(?:[0-9a-f.]{1024}|[0-9a-f.]{100})$/;
   const hasPic = (p) => typeof p === 'string' && PIC_RE.test(p) && /[^.]/.test(p);
   const myProfile = { pic: '', bio: '' };
   try {
@@ -26,11 +27,11 @@
     if (typeof sp.bio === 'string') myProfile.bio = sp.bio.slice(0, 200);
   } catch {}
   function paintPic(cv, pic) {
-    const g = cv.getContext('2d'); g.clearRect(0, 0, 10, 10);
-    for (let i = 0; i < 100; i++) { const ch = pic[i]; if (ch !== '.') { g.fillStyle = PAL[parseInt(ch, 16)]; g.fillRect(i % 10, Math.floor(i / 10), 1, 1); } }
+    const n = pic.length === 100 ? 10 : PIC_N, g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height);
+    for (let i = 0; i < n * n; i++) { const ch = pic[i]; if (ch !== '.') { g.fillStyle = PAL[parseInt(ch, 16)]; g.fillRect(i % n, Math.floor(i / n), 1, 1); } }
   }
   function avatar(pic, px) {
-    if (hasPic(pic)) { const cv = el('canvas', 'av'); cv.width = cv.height = 10; cv.style.width = cv.style.height = px + 'px'; cv.setAttribute('aria-hidden', 'true'); paintPic(cv, pic); return cv; }
+    if (hasPic(pic)) { const cv = el('canvas', px >= 32 ? 'av crisp' : 'av'); cv.width = cv.height = pic.length === 100 ? 10 : PIC_N; cv.style.width = cv.style.height = px + 'px'; cv.setAttribute('aria-hidden', 'true'); paintPic(cv, pic); return cv; }
     const o = el('div', 'orb'); o.style.width = o.style.height = px + 'px'; o.setAttribute('aria-hidden', 'true'); return o;
   }
 
@@ -783,23 +784,24 @@ function mediaEl(md){
 
   // ---- settings window ----
   // ---- pixel picture editor ----
-  const pix = { cells: Array(100).fill('.'), color: '3', erase: false, drawing: false };
+  const blank = () => Array(PIC_N * PIC_N).fill('.');
+  const pix = { cells: blank(), color: '3', erase: false, drawing: false };
   function pixDraw() {
-    const g = $('#pix').getContext('2d'), S = 20;
-    for (let i = 0; i < 100; i++) {
-      const x = (i % 10) * S, y = Math.floor(i / 10) * S, ch = pix.cells[i];
-      g.fillStyle = ch === '.' ? (((i % 10) + Math.floor(i / 10)) % 2 ? '#dfe4e8' : '#f6f8fa') : PAL[parseInt(ch, 16)];
+    const N = PIC_N, S = 8, W = N * S, g = $('#pix').getContext('2d');
+    for (let i = 0; i < N * N; i++) {
+      const x = (i % N) * S, y = Math.floor(i / N) * S, ch = pix.cells[i];
+      g.fillStyle = ch === '.' ? (((i % N) + Math.floor(i / N)) % 2 ? '#dfe4e8' : '#f6f8fa') : PAL[parseInt(ch, 16)];
       g.fillRect(x, y, S, S);
     }
-    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; g.beginPath();
-    for (let k = 0; k <= 10; k++) { g.moveTo(k * S + .5, 0); g.lineTo(k * S + .5, 200); g.moveTo(0, k * S + .5); g.lineTo(200, k * S + .5); }
+    g.strokeStyle = 'rgba(0,0,0,.12)'; g.lineWidth = 1; g.beginPath();
+    for (let k = 0; k <= N; k++) { g.moveTo(k * S + .5, 0); g.lineTo(k * S + .5, W); g.moveTo(0, k * S + .5); g.lineTo(W, k * S + .5); }
     g.stroke();
     paintPic($('#pixprev'), pix.cells.join(''));
   }
   function pixAt(e) {
     const r = $('#pix').getBoundingClientRect();
-    const x = Math.floor((e.clientX - r.left) / r.width * 10), y = Math.floor((e.clientY - r.top) / r.height * 10);
-    return x < 0 || y < 0 || x > 9 || y > 9 ? -1 : y * 10 + x;
+    const x = Math.floor((e.clientX - r.left) / r.width * PIC_N), y = Math.floor((e.clientY - r.top) / r.height * PIC_N);
+    return x < 0 || y < 0 || x >= PIC_N || y >= PIC_N ? -1 : y * PIC_N + x;
   }
   function pixPaint(e) {
     const i = pixAt(e); if (i < 0) return;
@@ -807,8 +809,11 @@ function mediaEl(md){
     if (pix.cells[i] !== v) { pix.cells[i] = v; pixDraw(); }
   }
   function pixRandom() { // a mirrored pattern to start from
-    const hex = '0123456789abcdef', c1 = hex[Math.floor(Math.random() * 16)], c2 = hex[Math.floor(Math.random() * 16)], out = Array(100).fill('.');
-    for (let y = 0; y < 10; y++) for (let x = 0; x < 5; x++) { const r = Math.random(), v = r < 0.45 ? c1 : r < 0.65 ? c2 : '.'; out[y * 10 + x] = v; out[y * 10 + 9 - x] = v; }
+    const hex = '0123456789abcdef', c1 = hex[Math.floor(Math.random() * 16)], c2 = hex[Math.floor(Math.random() * 16)], out = blank(), B = 4, H = PIC_N / B; // mirrored pattern built from 4 x 4 blocks
+    for (let by = 0; by < H; by++) for (let bx = 0; bx < H / 2; bx++) {
+      const r = Math.random(), v = r < 0.45 ? c1 : r < 0.65 ? c2 : '.';
+      for (let dy = 0; dy < B; dy++) for (let dx = 0; dx < B; dx++) { const y = by * B + dy, x = bx * B + dx; out[y * PIC_N + x] = v; out[y * PIC_N + PIC_N - 1 - x] = v; }
+    }
     pix.cells = out; pixDraw();
   }
   function initPix() {
@@ -824,7 +829,7 @@ function mediaEl(md){
     const end = () => { pix.drawing = false; };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
     $('#pixerase').addEventListener('click', function () { pix.erase = !pix.erase; this.classList.toggle('on', pix.erase); });
-    $('#pixclear').addEventListener('click', () => { pix.cells = Array(100).fill('.'); pixDraw(); });
+    $('#pixclear').addEventListener('click', () => { pix.cells = blank(); pixDraw(); });
     $('#pixrand').addEventListener('click', pixRandom);
     pixDraw();
   }
@@ -840,7 +845,12 @@ function mediaEl(md){
     $('#setname').value = joined ? me.name : ''; $('#setmood').value = joined ? (me.mood || '') : '';
     $('#setbio').disabled = !joined; $('#setbio').value = joined ? (me.bio || '') : '';
     $('#pixwrap').inert = !joined;
-    pix.cells = joined && hasPic(me.pic) ? me.pic.split('') : Array(100).fill('.'); pixDraw();
+    pix.cells = blank();
+    if (joined && hasPic(me.pic)) { // older 10 x 10 pictures are stretched up to 32 x 32
+      const old = me.pic.length === 100;
+      for (let y = 0; y < PIC_N; y++) for (let x = 0; x < PIC_N; x++) pix.cells[y * PIC_N + x] = old ? me.pic[Math.floor(y * 10 / PIC_N) * 10 + Math.floor(x * 10 / PIC_N)] : me.pic[y * PIC_N + x];
+    }
+    pixDraw();
     profMsg(joined ? '' : 'Sign in first to change your name and status message.');
   }
   function openSettings() {
