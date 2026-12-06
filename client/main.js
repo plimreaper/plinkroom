@@ -44,6 +44,12 @@ ipcMain.on('shake', () => {
 
 nativeTheme.themeSource = 'light';
 ipcMain.on('native-theme', (_e, t) => { nativeTheme.themeSource = t === 'dark' ? 'dark' : 'light'; });
+ipcMain.handle('tracks', () => {
+  // every audio file in the music folder next to the app files
+  try {
+    return fs.readdirSync(path.join(__dirname, 'music')).filter((f) => /\.(mp3|ogg|wav|m4a|flac|opus)$/i.test(f)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  } catch { return []; }
+});
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.on('install-update', () => autoUpdater.quitAndInstall());
 

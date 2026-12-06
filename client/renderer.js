@@ -238,6 +238,7 @@ function mediaEl(md){
       const w = el('span', 'avw'); w.appendChild(avatar(u.pic, 28)); w.appendChild(el('span', 'dot ' + statusClass(u.status))); c.appendChild(w);
       const t = el('div', 'ct'); t.appendChild(el('b', '', u.name + (me && u.id === me.id ? ' (you)' : '')));
       t.appendChild(el('span', 'm', u.mood || ''));
+      if (u.np) t.appendChild(el('span', 'm np', '\u266A ' + u.np));
       c.appendChild(t);
       if (me && u.id !== me.id) {
         const b = el('button', 'callbtn', 'Call'); b.type = 'button'; b.disabled = !!call; b.setAttribute('aria-label', 'Call ' + u.name);
@@ -325,10 +326,105 @@ function mediaEl(md){
     ws.onerror = () => {};
   }
 
+
+  // ---- music player (plays the files in the app's music folder, each person on their own) ----
+  const player = { tracks: [], i: -1, shuffle: false, repeat: 'off', ready: false };
+  const IC = {
+    play: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 4.5h4v15H6zM14 4.5h4v15h-4z" fill="currentColor"/></svg>',
+    prev: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z" fill="currentColor"/></svg>',
+    next: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15.5 5H18v14h-2.5zM4 5l10.5 7L4 19z" fill="currentColor"/></svg>',
+    shuf: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    rep: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    rep1: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="12" y="15" font-size="8" font-weight="700" text-anchor="middle" fill="currentColor">1</text></svg>'
+  };
+  const trackTitle = (f) => f.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim() || f;
+  const fmtT = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  function labelHue(name) { let h = 0; for (let k = 0; k < name.length; k++) h = (h * 31 + name.charCodeAt(k)) % 360; return h; }
+  function sendNp() {
+    const a = $('#pa'), t = player.tracks[player.i];
+    sendJ({ t: 'np', track: t && !a.paused ? trackTitle(t) : '' });
+  }
+  function renderPlayer() {
+    const a = $('#pa'), t = player.tracks[player.i], playing = !!t && !a.paused;
+    $('#ptitle').textContent = t ? trackTitle(t) : (player.tracks.length ? 'Pick a track' : 'No music yet');
+    $('#ptitle').title = $('#ptitle').textContent;
+    const pp = $('#pplay'); pp.innerHTML = playing ? IC.pause : IC.play; pp.setAttribute('aria-label', playing ? 'Pause' : 'Play'); pp.title = playing ? 'Pause' : 'Play';
+    $('#rec').classList.toggle('spin', playing);
+    $('#rec').style.setProperty('--lab', t ? labelHue(t) : 30);
+    $('#pshuf').setAttribute('aria-pressed', String(player.shuffle)); $('#pshuf').classList.toggle('on', player.shuffle);
+    const rp = $('#prep'); rp.innerHTML = player.repeat === 'one' ? IC.rep1 : IC.rep; rp.classList.toggle('on', player.repeat !== 'off');
+    const rl = 'Repeat: ' + player.repeat; rp.setAttribute('aria-label', rl); rp.title = rl;
+    $('#plist').value = player.i >= 0 ? String(player.i) : '';
+  }
+  function loadTrack(i, autoplay) {
+    const a = $('#pa'); if (!player.tracks.length) return;
+    player.i = (i + player.tracks.length) % player.tracks.length;
+    a.src = 'music/' + encodeURIComponent(player.tracks[player.i]);
+    $('#pseek').disabled = false; $('#pseek').value = 0; $('#ptime').textContent = '0:00';
+    if (autoplay) a.play().catch(() => { renderPlayer(); });
+    renderPlayer(); sendNp();
+  }
+  function pickNext(dir) {
+    const n = player.tracks.length; if (!n) return -1;
+    if (player.shuffle && n > 1) { let k; do { k = Math.floor(Math.random() * n); } while (k === player.i); return k; }
+    return player.i + dir;
+  }
+  function togglePlay() {
+    const a = $('#pa'); if (!player.tracks.length) return;
+    if (player.i < 0) { loadTrack(player.shuffle ? Math.floor(Math.random() * player.tracks.length) : 0, true); return; }
+    if (a.paused) a.play().catch(() => {}); else a.pause();
+  }
+  function initPlayer() {
+    const a = $('#pa');
+    const store2 = (() => { try { return JSON.parse(store.get('plinkroom-music', '{}')); } catch { return {}; } })();
+    const vol = typeof store2.vol === 'number' ? Math.max(0, Math.min(100, store2.vol)) : 70;
+    player.shuffle = !!store2.shuffle; player.repeat = ['off', 'all', 'one'].includes(store2.repeat) ? store2.repeat : 'off';
+    const save = () => store.set('plinkroom-music', JSON.stringify({ vol: Number($('#pvol').value), shuffle: player.shuffle, repeat: player.repeat }));
+    $('#pvol').value = vol; a.volume = vol / 100;
+    $('#pprev').innerHTML = IC.prev; $('#pnext').innerHTML = IC.next;
+    $('#pshuf').innerHTML = IC.shuf; $('#pplay').innerHTML = IC.play; $('#prep').innerHTML = IC.rep;
+    $('#pplay').addEventListener('click', togglePlay);
+    $('#pnext').addEventListener('click', () => { if (player.tracks.length) loadTrack(pickNext(1), !a.paused || player.i < 0 ? true : false); });
+    $('#pprev').addEventListener('click', () => {
+      if (!player.tracks.length) return;
+      if (a.currentTime > 3) { a.currentTime = 0; return; }
+      loadTrack(player.shuffle ? pickNext(-1) : player.i - 1, !a.paused);
+    });
+    $('#pshuf').addEventListener('click', () => { player.shuffle = !player.shuffle; save(); renderPlayer(); });
+    $('#prep').addEventListener('click', () => { player.repeat = player.repeat === 'off' ? 'all' : player.repeat === 'all' ? 'one' : 'off'; save(); renderPlayer(); });
+    $('#pvol').addEventListener('input', () => { a.volume = Number($('#pvol').value) / 100; save(); });
+    $('#plist').addEventListener('change', () => { const k = Number($('#plist').value); if (!Number.isNaN(k)) loadTrack(k, true); });
+    let seeking = false;
+    $('#pseek').addEventListener('input', () => { seeking = true; if (a.duration) $('#ptime').textContent = fmtT($('#pseek').value / 1000 * a.duration) + ' / ' + fmtT(a.duration); });
+    $('#pseek').addEventListener('change', () => { if (a.duration) a.currentTime = $('#pseek').value / 1000 * a.duration; seeking = false; });
+    a.addEventListener('timeupdate', () => { if (!seeking && a.duration) { $('#pseek').value = Math.round(a.currentTime / a.duration * 1000); $('#ptime').textContent = fmtT(a.currentTime) + ' / ' + fmtT(a.duration); } });
+    a.addEventListener('play', () => { renderPlayer(); sendNp(); });
+    a.addEventListener('pause', () => { renderPlayer(); sendNp(); });
+    a.addEventListener('ended', () => {
+      if (player.repeat === 'one') { a.currentTime = 0; a.play().catch(() => {}); return; }
+      const last = !player.shuffle && player.i === player.tracks.length - 1;
+      if (last && player.repeat === 'off') { renderPlayer(); sendNp(); return; }
+      loadTrack(pickNext(1), true);
+    });
+    a.addEventListener('error', () => { if (player.i >= 0) { $('#ptitle').textContent = 'Cannot play this file'; $('#rec').classList.remove('spin'); } });
+    renderPlayer();
+    const get = window.plink && window.plink.tracks ? window.plink.tracks() : Promise.resolve([]);
+    get.then((list) => {
+      player.tracks = Array.isArray(list) ? list : [];
+      const sel = $('#plist'); sel.textContent = '';
+      player.tracks.forEach((f, k) => { const o = el('option', '', trackTitle(f)); o.value = String(k); sel.appendChild(o); });
+      sel.disabled = !player.tracks.length; sel.value = '';
+      $('#pplay').disabled = $('#pprev').disabled = $('#pnext').disabled = $('#pshuf').disabled = $('#prep').disabled = !player.tracks.length;
+      $('#ptime').textContent = player.tracks.length ? player.tracks.length + (player.tracks.length === 1 ? ' track' : ' tracks') : 'Add files to the music folder';
+      renderPlayer();
+    }).catch(() => {});
+  }
+
   function handle(m) {
     if (m.t === 'welcome') {
       const first = !joined;
-      me = m.you; users = m.users; joined = true; setConn('');
+      me = m.you; users = m.users; joined = true; setConn(''); sendNp();
       $('#signin').hidden = true; $('#chat').hidden = false;
       $('#myname').textContent = me.name; $('#mymood').textContent = me.mood || '';
       $('#mystatus').value = me.status;
@@ -937,6 +1033,7 @@ function mediaEl(md){
     initCalls();
     initSettings();
     initGames();
+    initPlayer();
     $('#replyx').addEventListener('click', clearReply);
     $('#attach').addEventListener('click', () => $('#file').click());
     $('#file').addEventListener('change', function () { const f = this.files[0]; this.value = ''; attach(f); });

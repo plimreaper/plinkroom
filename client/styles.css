@@ -281,4 +281,27 @@ button.mt.danger{color:#fff;background:#d4301a;border-color:#8a1c0e}
 #title,#signin h2{font-family:"Plink Title","Comic Sans MS","Comic Relief",cursive;font-weight:700;letter-spacing:.02em}
 .bar h1#title{font-size:21px;line-height:1}
 #signin h2{font-size:34px;line-height:1.05;margin:2px 0 4px}
+
+/* music player */
+#player{padding:10px;display:flex;flex-direction:column;gap:7px;flex:none}
+.prow{display:flex;align-items:center;gap:10px}
+.record{--lab:30;flex:none;width:54px;height:54px;border-radius:50%;position:relative;background:repeating-radial-gradient(circle,#1a1a1a 0 2px,#2b2b2b 2px 3px);box-shadow:0 2px 6px rgba(0,0,0,.4),0 0 0 2px var(--b3),inset 0 0 0 2px rgba(255,255,255,.12)}
+.record::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 20deg,rgba(255,255,255,.28),transparent 25%,transparent 50%,rgba(255,255,255,.2) 75%,transparent)}
+.record i{position:absolute;inset:32%;border-radius:50%;background:radial-gradient(circle,#fff 0 11%,var(--b3) 13%,var(--b2));box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.record.spin{animation:recspin 2.2s linear infinite}
+@keyframes recspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.record.spin{animation:none}}
+.pinfo{min-width:0;display:flex;flex-direction:column;gap:2px}
+#ptitle{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ptime{font-size:11px;color:var(--ink2)}
+#pseek,#pvol{width:100%;margin:0;accent-color:var(--b3)}
+.pbtns{display:flex;gap:4px;justify-content:space-between}
+.pbtns button{flex:1;min-width:0;min-height:28px;padding:0;display:flex;align-items:center;justify-content:center}
+.pbtns button.on{box-shadow:inset 0 0 0 2px var(--b3)}
+#player .sel{display:flex;align-items:center;gap:6px;font-size:12px}
+#player .sel input[type=range]{flex:1;min-width:0}
+#player select{width:100%;min-width:0}
+.chip .np{display:block;font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chat.ingame #player .prow{gap:6px}
+#chat.ingame .record{width:40px;height:40px}
 [hidden]{display:none!important}

@@ -30,6 +30,20 @@
     <aside id="side">
       <div id="me" class="glass"><span id="meav"></span><div><b id="myname"></b><span class="m" id="mymood"></span></div></div>
       <div id="buddies" class="glass" aria-label="Online"></div>
+      <div id="player" class="glass" aria-label="Music player">
+        <div class="prow"><div id="rec" class="record" aria-hidden="true"><i></i></div><div class="pinfo"><b id="ptitle">No music</b><span id="ptime"></span></div></div>
+        <input id="pseek" type="range" min="0" max="1000" value="0" aria-label="Seek" disabled>
+        <div class="pbtns">
+          <button id="pshuf" type="button" aria-pressed="false" aria-label="Shuffle" title="Shuffle"></button>
+          <button id="pprev" type="button" aria-label="Previous track" title="Previous"></button>
+          <button id="pplay" type="button" class="go" aria-label="Play" title="Play"></button>
+          <button id="pnext" type="button" aria-label="Next track" title="Next"></button>
+          <button id="prep" type="button" aria-label="Repeat: off" title="Repeat: off"></button>
+        </div>
+        <label class="sel" for="pvol">Volume <input id="pvol" type="range" min="0" max="100" value="70"></label>
+        <label class="sel" for="plist"><span class="sr">Track</span><select id="plist"></select></label>
+        <audio id="pa" preload="metadata"></audio>
+      </div>
       <div class="glass" style="padding:10px;display:flex;flex-direction:column;gap:8px">
         <label class="sel" for="mystatus">Status <select id="mystatus"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
         <label class="sel" for="snd"><input id="snd" type="checkbox" checked> Sound</label>

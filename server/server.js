@@ -240,6 +240,12 @@ wss.on('connection', (ws) => {
       if (typeof m.bio === 'string') u.bio = clean(m.bio, 200);
       send(ws, { t: 'profile-result', ok: true, you: u });
       broadcast({ t: 'update', user: u, oldName }, ws);
+    } else if (m.t === 'np') {
+      // now playing: just the track name, shown next to the name in everyone's list
+      const track = clean(m.track, 60);
+      if (track === (u.np || '')) return;
+      u.np = track;
+      broadcast({ t: 'update', user: u }, ws);
     } else if (m.t === 'typing') {
       broadcast({ t: 'typing', id: u.id, name: u.name, on: !!m.on }, ws);
     } else if (m.t === 'status') {
