@@ -1149,6 +1149,7 @@ function mediaEl(md){
     initSettings();
     initGames();
     initPlayer();
+    $('#doombtn').addEventListener('click', () => { if (window.plink && window.plink.openDoom) window.plink.openDoom(); });
     $('#replyx').addEventListener('click', clearReply);
     $('#attach').addEventListener('click', () => $('#file').click());
     $('#file').addEventListener('change', function () { const f = this.files[0]; this.value = ''; attach(f); });

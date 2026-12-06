@@ -1,0 +1,11 @@
+Doom inside Plinkroom
+
+- Browser port of Doom to Three.js by mrdoob (https://github.com/mrdoob/three-doom), GPL v2.
+- Doom by id Software. doom1.wad is the freely distributable shareware episode.
+- Three.js (vendor/three.module.js, vendor/three.core.js), MIT licence:
+  Copyright 2010-2026 Three.js Authors. Permission is hereby granted, free of charge, to any person
+  obtaining a copy of this software and associated documentation files, to deal in the software
+  without restriction, including without limitation the rights to use, copy, modify, merge,
+  publish, distribute, sublicense, and/or sell copies, subject to the above copyright notice and
+  this permission notice being included in all copies. The software is provided "as is", without
+  warranty of any kind.

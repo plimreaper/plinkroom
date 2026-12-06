@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, nativeTheme } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
+const { startDoomServer } = require('./doomserver');
 
 let win;
 function createWindow() {
@@ -17,6 +18,7 @@ function createWindow() {
   const ext = (u) => { if (/^https?:\/\//.test(u)) shell.openExternal(u); };
   win.webContents.setWindowOpenHandler(({ url }) => { ext(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { e.preventDefault(); ext(url); });
+  win.on('closed', () => { if (doomWin && !doomWin.isDestroyed()) doomWin.close(); });
   win.loadFile('index.html');
 }
 
@@ -49,6 +51,21 @@ ipcMain.handle('tracks', () => {
   try {
     return fs.readdirSync(path.join(__dirname, 'music')).filter((f) => /\.(mp3|ogg|wav|m4a|flac|opus)$/i.test(f)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   } catch { return []; }
+});
+// Doom opens in its own window and is served from the app's own doom folder on this computer only
+let doomWin = null, doomSrv = null;
+ipcMain.on('open-doom', async () => {
+  try {
+    if (doomWin && !doomWin.isDestroyed()) { doomWin.focus(); return; }
+    if (!doomSrv) doomSrv = await startDoomServer(path.join(__dirname, 'doom'), 38655);
+    doomWin = new BrowserWindow({ width: 1024, height: 720, title: 'Doom', autoHideMenuBar: true, backgroundColor: '#000', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    doomWin.setMenuBarVisibility(false);
+    doomWin.webContents.session.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+    doomWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    doomWin.webContents.on('will-navigate', (e) => e.preventDefault());
+    doomWin.on('closed', () => { doomWin = null; });
+    doomWin.loadURL('http://127.0.0.1:' + doomSrv.port + '/');
+  } catch (err) { console.error('Doom failed to start:', err); }
 });
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.on('install-update', () => autoUpdater.quitAndInstall());
