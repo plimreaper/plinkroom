@@ -10,7 +10,7 @@ const NUDGE_GAP = 4500;      // the app waits 5 s between nudges; 4.5 s here lea
 const EDIT_MS = Number(process.env.EDIT_WINDOW_MS) || 4 * 60 * 1000; // messages can be edited for 4 minutes
 const EDIT_GRACE = Number(process.env.EDIT_WINDOW_MS) ? 0 : 10000;
 const INVITE_MS = Number(process.env.INVITE_MS) || 45000;
-const PIC_RE = /^[0-9a-f.]{100}$/; // 10 x 10 pixel picture, one colour code (0-f) per pixel, "." = empty
+const PIC_RE = /^(?:[0-9a-f.]{1024}|[0-9a-f.]{100})$/; // 32 x 32 pixel picture (older 10 x 10 ones still accepted), one colour code (0-f) per pixel, "." = empty
 const GAME_TYPES = ['connect4'];
 const RATE_MAX = Number(process.env.RATE_MAX) || 20; // messages per 5 seconds per connection
 

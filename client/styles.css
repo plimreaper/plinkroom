@@ -191,7 +191,7 @@ button.hang{color:#fff;border-color:#8a1c0e;background:linear-gradient(180deg,#f
 :root[data-theme="sunset"] select option{background:#fff;color:#2c2638}
 
 /* ---- profiles ---- */
-.av{display:block;image-rendering:pixelated;border:1px solid var(--edge);border-radius:4px;background:rgba(255,255,255,.55);flex:none}
+.av{display:block;image-rendering:auto;border:1px solid var(--edge);border-radius:4px;background:rgba(255,255,255,.55);flex:none}
 .avw{position:relative;display:flex;flex:none}
 .avw .dot{position:absolute;right:-4px;bottom:-4px;width:11px;height:11px}
 #meav{display:flex;flex:none}
@@ -200,6 +200,7 @@ button.hang{color:#fff;border-color:#8a1c0e;background:linear-gradient(180deg,#f
 .chip:focus-visible,#me:focus-visible,.q:focus-visible{outline:3px solid var(--ink);outline-offset:-2px}
 .chip .ct{min-width:0;flex:1}
 .cardpanel{width:300px;max-width:94vw;padding:18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.av.crisp{image-rendering:pixelated}
 #cardav{display:flex}
 #cardname{font-size:17px}
 .cardline{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)}
@@ -209,11 +210,11 @@ button.hang{color:#fff;border-color:#8a1c0e;background:linear-gradient(180deg,#f
 .setrow.top{align-items:flex-start}
 #setbio{flex:1;min-width:0;font:inherit;border-radius:3px;border:1px solid var(--edge);padding:6px 8px;resize:none;color:var(--ink);background:linear-gradient(180deg,#fff,var(--in2));user-select:text}
 #pixwrap{display:flex;gap:10px;flex:1;min-width:0;flex-wrap:wrap}
-#pix{width:200px;height:200px;border:1px solid var(--edge);border-radius:4px;cursor:crosshair;touch-action:none;flex:none}
+#pix{width:256px;height:256px;max-width:100%;border:1px solid var(--edge);border-radius:4px;cursor:crosshair;touch-action:none;flex:none}
 #pixside{display:flex;flex-direction:column;gap:8px;min-width:150px}
 #pixpal{display:grid;grid-template-columns:repeat(8,22px);gap:4px}
 #pixpal .sw{width:22px;height:22px;min-height:22px;border-radius:4px}
-#pixprev{width:40px;height:40px;image-rendering:pixelated;border:1px solid var(--edge);border-radius:4px;background:rgba(255,255,255,.55)}
+#pixprev{width:40px;height:40px;image-rendering:auto;border:1px solid var(--edge);border-radius:4px;background:rgba(255,255,255,.55)}
 .pixprevrow{display:flex;align-items:center;gap:8px}
 /* ---- message tools ---- */
 .msg{position:relative}
