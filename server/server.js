@@ -11,7 +11,7 @@ const EDIT_MS = Number(process.env.EDIT_WINDOW_MS) || 4 * 60 * 1000; // messages
 const EDIT_GRACE = Number(process.env.EDIT_WINDOW_MS) ? 0 : 10000;
 const INVITE_MS = Number(process.env.INVITE_MS) || 45000;
 const PIC_RE = /^(?:[0-9a-f.]{1024}|[0-9a-f.]{100})$/; // 32 x 32 pixel picture (older 10 x 10 ones still accepted), one colour code (0-f) per pixel, "." = empty
-const GAME_TYPES = ['connect4'];
+const GAME_TYPES = ['connect4', 'tictactoe', 'pong'];
 const RATE_MAX = Number(process.env.RATE_MAX) || 20; // messages per 5 seconds per connection
 
 const server = http.createServer((req, res) => {
@@ -58,18 +58,79 @@ function winLine(board, r, c, color) {
   return null;
 }
 
+// ---- tic-tac-toe: R plays X, Y plays O ----
+const TTT_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+const tttWin = (b, c) => TTT_LINES.find((l) => l.every((i) => b[i] === c)) || null;
+
+// ---- pong: the server runs the ball and both paddles, the apps only send up / down / stop ----
+const PW = 400, PH = 300, PAD_H = 64, PAD_W = 8, PAD_X = 14, BALL = 6, PSPEED = 280, B0 = 230, BMAX = 520, PONG_WIN = Number(process.env.PONG_WIN) || 7, PONG_TICK = 33;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function pongServe(g, towards) {
+  const p = g.pong, ang = Math.random() * 0.8 - 0.4;
+  p.bx = PW / 2; p.by = PH / 2; p.speed = B0; p.vx = Math.cos(ang) * B0 * towards; p.vy = Math.sin(ang) * B0; p.serveAt = Date.now() + 1800;
+}
+function pongState(g, st) {
+  const p = g.pong, serving = Date.now() < p.serveAt;
+  const o = { t: 'game-state', gid: g.gid, b: [Math.round(p.bx), Math.round(p.by), serving ? 0 : Math.round(p.vx), serving ? 0 : Math.round(p.vy)], p: [Math.round(p.p[0]), Math.round(p.p[1])], s: p.s.slice(), st: st || (serving ? 'serve' : 'play') };
+  if (serving) o.wait = p.serveAt - Date.now();
+  return o;
+}
+function pongSend(g, o) { for (const id of [g.ids.R, g.ids.Y]) { const x = byId(id); if (x) send(x.ws, o); } }
+function pongTick(g) {
+  const p = g.pong, now = Date.now(), dt = Math.min(0.1, (now - g.last) / 1000); g.last = now;
+  for (let i = 0; i < 2; i++) {
+    if (now - p.inAt[i] > 800) p.dir[i] = 0; // the app stopped sending, so stop the paddle
+    p.p[i] = clamp(p.p[i] + p.dir[i] * PSPEED * dt, PAD_H / 2, PH - PAD_H / 2);
+  }
+  let status = null;
+  if (now >= p.serveAt) {
+    p.bx += p.vx * dt; p.by += p.vy * dt;
+    if (p.by < BALL) { p.by = BALL; p.vy = Math.abs(p.vy); }
+    if (p.by > PH - BALL) { p.by = PH - BALL; p.vy = -Math.abs(p.vy); }
+    const hit = (i, dir) => {
+      const rel = clamp((p.by - p.p[i]) / (PAD_H / 2), -1, 1), ang = rel * 0.95;
+      p.speed = Math.min(BMAX, p.speed * 1.06);
+      p.vx = Math.cos(ang) * p.speed * dir; p.vy = Math.sin(ang) * p.speed;
+    };
+    const lf = PAD_X + PAD_W, rf = PW - PAD_X - PAD_W;
+    if (p.vx < 0 && p.bx - BALL <= lf && p.bx > PAD_X && Math.abs(p.by - p.p[0]) <= PAD_H / 2 + BALL) { p.bx = lf + BALL; hit(0, 1); }
+    else if (p.vx > 0 && p.bx + BALL >= rf && p.bx < PW - PAD_X && Math.abs(p.by - p.p[1]) <= PAD_H / 2 + BALL) { p.bx = rf - BALL; hit(1, -1); }
+    let scorer = -1;
+    if (p.bx < -BALL * 2) scorer = 1; else if (p.bx > PW + BALL * 2) scorer = 0;
+    if (scorer >= 0) {
+      p.s[scorer]++;
+      if (p.s[scorer] >= PONG_WIN) { g.over = true; g.winner = scorer === 0 ? 'R' : 'Y'; status = 'win'; clearInterval(g.timer); g.timer = null; }
+      else pongServe(g, scorer === 0 ? 1 : -1); // the ball goes to the side that has just lost the point
+    }
+  }
+  const o = pongState(g, status);
+  if (status) o.by = g.winner;
+  pongSend(g, o);
+}
+function pongStart(g) {
+  clearInterval(g.timer);
+  g.pong = { p: [PH / 2, PH / 2], dir: [0, 0], inAt: [0, 0], s: [0, 0], bx: PW / 2, by: PH / 2, vx: 0, vy: 0, speed: B0, serveAt: 0 };
+  pongServe(g, Math.random() < 0.5 ? 1 : -1);
+  g.last = Date.now(); g.timer = setInterval(() => pongTick(g), PONG_TICK);
+}
+
 function startGame(g, rematch) {
-  g.board = Array(ROWS * COLS).fill('.');
   g.over = false; g.winner = null; g.rematch = new Set();
   g.turn = g.starter;
+  if (g.type === 'connect4') g.board = Array(ROWS * COLS).fill('.');
+  else if (g.type === 'tictactoe') g.board = Array(9).fill('.');
+  else { g.board = []; g.turn = null; pongStart(g); }
   for (const color of ['R', 'Y']) {
     const me = byId(g.ids[color]), opp = byId(g.ids[color === 'R' ? 'Y' : 'R']);
     if (!me || !opp) continue;
-    send(me.ws, { t: 'game-start', gid: g.gid, game: g.type, you: color, opp: { id: opp.u.id, name: opp.u.name, pic: opp.u.pic }, turn: g.turn, board: boardStr(g), rematch: !!rematch });
+    const out = { t: 'game-start', gid: g.gid, game: g.type, you: color, opp: { id: opp.u.id, name: opp.u.name, pic: opp.u.pic }, turn: g.turn, board: boardStr(g), rematch: !!rematch };
+    if (g.type === 'pong') out.state = pongState(g);
+    send(me.ws, out);
   }
 }
 
 function endGame(g, leaverId, why) {
+  clearInterval(g.timer); g.timer = null;
   games.delete(g.gid);
   inGame.delete(g.ids.R); inGame.delete(g.ids.Y);
   const leaver = byId(leaverId);
@@ -124,7 +185,7 @@ function handleGame(ws, u, m, now) {
   } else {
     const g = inGame.get(u.id);
     if (!g || g.gid !== m.gid) return;
-    if (m.t === 'game-move') {
+    if (m.t === 'game-move' && g.type === 'connect4') {
       const color = colorOf(g, u.id);
       if (g.over || color !== g.turn || !Number.isInteger(m.col) || m.col < 0 || m.col >= COLS) return;
       let row = -1;
@@ -140,6 +201,22 @@ function handleGame(ws, u, m, now) {
       const out = { t: 'game-update', gid: g.gid, board: boardStr(g), last: { r: row, c: m.col }, by: color, turn: g.turn, status };
       if (line) out.line = line;
       for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+    } else if (m.t === 'game-move' && g.type === 'tictactoe') {
+      const color = colorOf(g, u.id);
+      if (g.over || color !== g.turn || !Number.isInteger(m.cell) || m.cell < 0 || m.cell > 8 || g.board[m.cell] !== '.') return;
+      g.board[m.cell] = color;
+      const line = tttWin(g.board, color);
+      let status = 'play';
+      if (line) { status = 'win'; g.over = true; g.winner = color; }
+      else if (g.board.every((x) => x !== '.')) { status = 'draw'; g.over = true; }
+      else g.turn = color === 'R' ? 'Y' : 'R';
+      const out = { t: 'game-update', gid: g.gid, board: boardStr(g), last: { i: m.cell }, by: color, turn: g.turn, status };
+      if (line) out.line = line;
+      for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+    } else if (m.t === 'game-input' && g.type === 'pong') {
+      if (g.over || !g.pong) return;
+      const i = colorOf(g, u.id) === 'R' ? 0 : 1;
+      g.pong.dir[i] = m.dir > 0 ? 1 : m.dir < 0 ? -1 : 0; g.pong.inAt[i] = Date.now();
     } else if (m.t === 'game-rematch') {
       if (!g.over) return;
       g.rematch.add(u.id);
@@ -169,6 +246,12 @@ wss.on('connection', (ws) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (!m || typeof m.t !== 'string') return;
     const now = Date.now();
+    if (m.t === 'game-input') { // paddle input is tiny and frequent, so it has its own light limit
+      if (now - (ws.lastInput || 0) < 15) return;
+      ws.lastInput = now;
+      const iu = users.get(ws); if (iu && Number.isInteger(m.gid)) handleGame(ws, iu, m, now);
+      return;
+    }
     stamps = stamps.filter((s) => now - s < 5000);
     if (stamps.length >= RATE_MAX) return; // rate limit
     stamps.push(now);

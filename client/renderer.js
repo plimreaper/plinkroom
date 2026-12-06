@@ -457,6 +457,7 @@ function mediaEl(md){
     else if (m.t === 'game-decline') onGameDecline(m);
     else if (m.t === 'game-start') onGameStart(m);
     else if (m.t === 'game-update') onGameUpdate(m);
+    else if (m.t === 'game-state') onGameState(m);
     else if (m.t === 'game-rematch') onGameRematch(m);
     else if (m.t === 'game-chat') onGameChat(m);
     else if (m.t === 'game-ended') onGameEnded(m);
@@ -617,7 +618,8 @@ function mediaEl(md){
   }
 
   // ---- games (the server keeps the real board and checks every move) ----
-  const GAMES = { connect4: { name: 'Connect 4' } };
+  const GAMES = { connect4: { name: 'Connect 4' }, tictactoe: { name: 'Tic-tac-toe' }, pong: { name: 'Pong' } };
+  const SIDE = { connect4: { R: 'Red', Y: 'Yellow' }, tictactoe: { R: 'X', Y: 'O' }, pong: { R: 'the left paddle', Y: 'the right paddle' } };
   const COLS = 7, ROWS = 6;
   let game = null, invite = null, leaveArm = 0;
   const gameBusy = () => !!game || !!invite;
@@ -655,8 +657,20 @@ function mediaEl(md){
       version: n + ' is on a different version of Plinkroom. You both need the same version to play.' }[m.reason] || n + ' cannot play right now.');
   }
 
-  function buildBoard() {
+  function buildBoard(type) {
     const bd = $('#board'); bd.textContent = '';
+    bd.className = type === 'tictactoe' ? 'ttt' : '';
+    $('#board').hidden = type === 'pong'; $('#pong').hidden = type !== 'pong';
+    $('#board').setAttribute('aria-label', (GAMES[type] || GAMES.connect4).name + ' board');
+    if (type === 'tictactoe') {
+      for (let i = 0; i < 9; i++) {
+        const b = el('button', 'tcell'); b.type = 'button'; b.setAttribute('aria-label', 'Square ' + (i + 1));
+        b.addEventListener('click', () => { if (!game || game.over || game.ended || game.turn !== game.you || game.board[i] !== '.') return; sendJ({ t: 'game-move', gid: game.gid, cell: i }); });
+        bd.appendChild(b);
+      }
+      return;
+    }
+    if (type === 'pong') return;
     for (let c = 0; c < COLS; c++) {
       const col = el('button', 'bcol'); col.type = 'button'; col.setAttribute('aria-label', 'Drop a piece in column ' + (c + 1));
       for (let r = 0; r < ROWS; r++) col.appendChild(el('span', 'cell'));
@@ -669,7 +683,20 @@ function mediaEl(md){
     if (game.board[c] !== '.') return;
     sendJ({ t: 'game-move', gid: game.gid, col: c });
   }
+  function renderTTT() {
+    const cells = $('#board').children, g = game; if (!g) return;
+    const mine = !g.over && !g.ended && g.turn === g.you;
+    for (let i = 0; i < 9; i++) {
+      const ch = g.board[i], b = cells[i];
+      b.className = 'tcell' + (ch === 'R' ? ' x' : ch === 'Y' ? ' o' : '') + (g.line && g.line.includes(i) ? ' win' : '');
+      b.textContent = ch === 'R' ? 'X' : ch === 'Y' ? 'O' : '';
+      b.disabled = !mine || ch !== '.';
+      b.setAttribute('aria-label', 'Square ' + (i + 1) + (ch === 'R' ? ', X' : ch === 'Y' ? ', O' : ', empty'));
+    }
+  }
   function renderBoard(anim) {
+    if (game && game.type === 'tictactoe') { renderTTT(); return; }
+    if (game && game.type === 'pong') return;
     const cols = $('#board').children, g = game; if (!g) return;
     const mine = !g.over && !g.ended && g.turn === g.you;
     for (let c = 0; c < COLS; c++) {
@@ -689,9 +716,12 @@ function mediaEl(md){
     if (g.ended) t = g.endNote;
     else if (g.status === 'win') t = g.winner === g.you ? 'You win!' : g.opp.name + ' wins.';
     else if (g.status === 'draw') t = 'It is a draw.';
+    else if (g.type === 'pong') t = g.pong && g.pong.st === 'serve' ? 'Get ready...' : 'First to 7. Move with W / S or the arrow keys.';
     else t = g.turn === g.you ? 'Your turn' : 'Waiting for ' + g.opp.name + '...';
+    if (g.type === 'pong' && g.status !== 'play') t += ' ' + g.pong.s[0] + ' - ' + g.pong.s[1];
     $('#gstatus').textContent = t;
-    $('#gopp').textContent = 'vs ' + g.opp.name + ' - you are ' + (g.you === 'R' ? 'Red' : 'Yellow');
+    $('#gtitle').textContent = GAMES[g.type].name;
+    $('#gopp').textContent = 'vs ' + g.opp.name + ' - you are ' + SIDE[g.type][g.you];
     const rb = $('#grematch'); rb.hidden = !(g.over && !g.ended);
     rb.disabled = g.rematchMe; rb.textContent = g.rematchMe ? 'Waiting for ' + g.opp.name + '...' : g.rematchOpp ? 'Accept rematch' : 'Rematch';
     $('#gleave').textContent = g.ended || g.over ? 'Close' : 'Leave';
@@ -704,15 +734,19 @@ function mediaEl(md){
   }
   function onGameStart(m) {
     invite = null;
+    if (!GAMES[m.game]) return;
+    stopPong();
     game = { gid: m.gid, type: m.game, you: m.you, opp: m.opp, turn: m.turn, board: m.board, over: false, ended: false, status: 'play', line: null, last: null, winner: null, rematchMe: false, rematchOpp: false, endNote: '' };
     $('#gamepanel').hidden = false; $('#chat').classList.add('ingame');
     if (!m.rematch) {
       $('#gchatlog').textContent = '';
       const av = $('#gavatar'); av.textContent = ''; av.appendChild(avatar(m.opp.pic, 34));
-      addGameLine('Game started. ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
+      addGameLine(m.game === 'pong' ? 'Game started. First to 7 wins.' : 'Game started. ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
       sfx.hi();
-    } else addGameLine('Rematch! ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
+    } else addGameLine(m.game === 'pong' ? 'Rematch! First to 7 wins.' : 'Rematch! ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
     window.plink.win('flash');
+    buildBoard(m.game);
+    if (m.game === 'pong') startPong(m.state);
     invUI(); renderBoard(false); renderGameUI();
   }
   function onGameUpdate(m) {
@@ -724,6 +758,74 @@ function mediaEl(md){
     else if (m.status === 'draw') tone([523, 523], 'sine', 0.1, false);
     else { tone([m.by === game.you ? 440 : 520], 'sine', 0.08); if (m.by !== game.you) window.plink.win('flash'); }
   }
+  // ---- pong: the server moves everything, this only draws it and sends up / down / stop ----
+  const pg = { raf: 0, dir: 0, keys: new Set(), keep: 0, t0: 0, last: 0, myY: 150, hitFlash: 0 };
+  const PWID = 400, PHGT = 300, PADH = 64, PADW = 8, PADX = 14, BALLR = 6, PSPD = 280;
+  function pongDir() { return (pg.keys.has('up') ? -1 : 0) + (pg.keys.has('down') ? 1 : 0); }
+  function pongSendDir(force) {
+    if (!game || game.type !== 'pong' || game.over || game.ended) return;
+    const d = pongDir(); if (d === pg.dir && !force) return;
+    pg.dir = d; sendJ({ t: 'game-input', gid: game.gid, dir: d });
+  }
+  function onPongKey(e, down) {
+    if (!game || game.type !== 'pong' || game.over || game.ended) return;
+    const tag = (e.target && e.target.tagName) || '', typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    let k = null;
+    if (e.key === 'ArrowUp') k = 'up'; else if (e.key === 'ArrowDown') k = 'down';
+    else if (!typing && (e.key === 'w' || e.key === 'W')) k = 'up'; else if (!typing && (e.key === 's' || e.key === 'S')) k = 'down';
+    if (!k || (e.target && e.target.id === 'text')) return;
+    e.preventDefault();
+    if (down) pg.keys.add(k); else pg.keys.delete(k);
+    pongSendDir();
+  }
+  function startPong(state) {
+    game.pong = { ...state, at: performance.now() }; pg.keys.clear(); pg.dir = 0; pg.myY = state.p[game.you === 'R' ? 0 : 1]; pg.last = performance.now();
+    cancelAnimationFrame(pg.raf); clearInterval(pg.keep);
+    pg.keep = setInterval(() => { if (pg.dir !== 0) pongSendDir(true); }, 250); // a steady "still holding" signal
+    pg.raf = requestAnimationFrame(drawPong);
+  }
+  function stopPong() { cancelAnimationFrame(pg.raf); pg.raf = 0; clearInterval(pg.keep); pg.keys.clear(); pg.dir = 0; }
+  function onGameState(m) {
+    if (!game || game.gid !== m.gid || game.type !== 'pong') return;
+    const prev = game.pong, mineIdx = game.you === 'R' ? 0 : 1;
+    game.pong = { ...m, at: performance.now() };
+    // keep my own paddle responsive: follow my keys locally and only drift towards the server's value
+    if (Math.abs(pg.myY - m.p[mineIdx]) > 30) pg.myY = m.p[mineIdx]; else pg.myY += (m.p[mineIdx] - pg.myY) * 0.25;
+    if (prev && (m.s[0] !== prev.s[0] || m.s[1] !== prev.s[1])) { const mineScored = m.s[mineIdx] > prev.s[mineIdx]; tone([mineScored ? 660 : 330], 'sine', 0.14); }
+    if (prev && prev.st !== 'win' && m.st === 'win') {
+      game.over = true; game.status = 'win'; game.winner = m.by; stopPong(); renderGameUI();
+      if (m.by === game.you) sfx.hi(); else sfx.bye();
+    } else if (prev && prev.st === 'serve' && m.st === 'play') renderGameUI();
+    else if (prev && prev.st !== 'serve' && m.st === 'serve') renderGameUI();
+    if (prev && m.st === 'play' && prev.b[2] !== 0 && Math.sign(prev.b[2]) !== Math.sign(m.b[2]) && m.b[2] !== 0) pg.hitFlash = performance.now();
+  }
+  function drawPong(now) {
+    const g = game; if (!g || g.type !== 'pong') { pg.raf = 0; return; }
+    const cv = $('#pong'), c = cv.getContext('2d'), st = g.pong, dt = Math.min(0.05, (now - pg.last) / 1000); pg.last = now;
+    const mineIdx = g.you === 'R' ? 0 : 1, cs = getComputedStyle(document.documentElement);
+    const col = (v, d) => (cs.getPropertyValue(v).trim() || d);
+    if (!g.over && !g.ended) pg.myY = Math.max(PADH / 2, Math.min(PHGT - PADH / 2, pg.myY + pongDir() * PSPD * dt));
+    const ahead = Math.min(0.12, (now - st.at) / 1000);
+    let bx = st.b[0] + st.b[2] * ahead, by = st.b[1] + st.b[3] * ahead;
+    if (by < BALLR) by = 2 * BALLR - by; if (by > PHGT - BALLR) by = 2 * (PHGT - BALLR) - by;
+    const py = [st.p[0], st.p[1]]; py[mineIdx] = g.over || g.ended ? st.p[mineIdx] : pg.myY;
+    const grd = c.createLinearGradient(0, 0, 0, PHGT); grd.addColorStop(0, col('--b2', '#2a6f77')); grd.addColorStop(1, col('--b3', '#1a4a52'));
+    c.fillStyle = '#10201f'; c.fillRect(0, 0, PWID, PHGT);
+    c.globalAlpha = .9; c.fillStyle = grd; c.fillRect(0, 0, PWID, PHGT); c.globalAlpha = 1;
+    c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 0, PWID, PHGT);
+    c.fillStyle = 'rgba(255,255,255,.35)'; for (let y = 8; y < PHGT; y += 22) c.fillRect(PWID / 2 - 2, y, 4, 12);
+    c.font = '700 44px "Plink Title", sans-serif'; c.textAlign = 'center'; c.fillStyle = 'rgba(255,255,255,.85)';
+    c.fillText(String(st.s[0]), PWID / 2 - 56, 56); c.fillText(String(st.s[1]), PWID / 2 + 56, 56);
+    for (let i = 0; i < 2; i++) {
+      const x = i === 0 ? PADX : PWID - PADX - PADW;
+      c.fillStyle = i === mineIdx ? '#ffffff' : 'rgba(255,255,255,.7)'; c.fillRect(x, py[i] - PADH / 2, PADW, PADH);
+      if (i === mineIdx) { c.strokeStyle = '#fff3'; c.lineWidth = 3; c.strokeRect(x - 2, py[i] - PADH / 2 - 2, PADW + 4, PADH + 4); }
+    }
+    if (st.st !== 'win' || !g.over) { c.fillStyle = '#fff'; c.beginPath(); c.arc(bx, by, BALLR, 0, 7); c.fill(); }
+    c.textAlign = 'center';
+    if (st.st === 'serve') { const left = Math.max(0, st.wait - (now - st.at)); c.fillStyle = '#fff'; c.font = '700 30px "Plink Title", sans-serif'; c.fillText(String(Math.ceil(left / 600)), PWID / 2, PHGT / 2 + 74); }
+    pg.raf = requestAnimationFrame(drawPong);
+  }
   function onGameRematch(m) {
     if (!game || game.gid !== m.gid) return;
     game.rematchOpp = true; addGameLine(game.opp.name + ' wants a rematch.', true); renderGameUI();
@@ -734,10 +836,10 @@ function mediaEl(md){
   }
   function onGameEnded(m) {
     if (!game || game.gid !== m.gid) return;
-    game.ended = true; game.endNote = (m.name || 'Your opponent') + ' left the game.';
+    stopPong(); game.ended = true; game.endNote = (m.name || 'Your opponent') + ' left the game.';
     addGameLine(game.endNote, true); renderBoard(false); renderGameUI(); sfx.bye();
   }
-  function closeGameUI() { game = null; $('#gamepanel').hidden = true; $('#chat').classList.remove('ingame'); invUI(); }
+  function closeGameUI() { stopPong(); game = null; $('#gamepanel').hidden = true; $('#chat').classList.remove('ingame'); invUI(); }
   function leaveGame() {
     if (!game) return;
     if (!game.ended) { sendJ({ t: 'game-leave', gid: game.gid }); if (!game.over) addSys('You left the game.'); }
@@ -745,10 +847,13 @@ function mediaEl(md){
   }
   function gameConnectionLost() {
     if (invite) { invite = null; invUI(); }
-    if (game && !game.ended) { game.ended = true; game.endNote = 'Connection lost.'; addGameLine('Connection lost, the game has ended.', true); renderBoard(false); renderGameUI(); }
+    if (game && !game.ended) { stopPong(); game.ended = true; game.endNote = 'Connection lost.'; addGameLine('Connection lost, the game has ended.', true); renderBoard(false); renderGameUI(); }
   }
   function initGames() {
-    buildBoard();
+    buildBoard('connect4');
+    document.addEventListener('keydown', (e) => onPongKey(e, true));
+    document.addEventListener('keyup', (e) => onPongKey(e, false));
+    window.addEventListener('blur', () => { pg.keys.clear(); pongSendDir(); });
     $('#invaccept').addEventListener('click', () => { if (invite && invite.dir === 'in') { sendJ({ t: 'game-accept', gid: invite.gid }); $('#invaccept').disabled = true; } });
     $('#invno').addEventListener('click', () => {
       if (!invite) return;

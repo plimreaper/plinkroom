@@ -305,4 +305,14 @@ button.mt.danger{color:#fff;background:#d4301a;border-color:#8a1c0e}
 .chip .np{display:block;font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #chat.ingame #player .prow{gap:6px}
 #chat.ingame .record{width:40px;height:40px}
+
+#board.ttt{grid-template-columns:repeat(3,1fr);gap:6px;padding:8px}
+.tcell{aspect-ratio:1;min-height:0;padding:0;border-radius:10px;font-size:46px;font-weight:700;line-height:1;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.35);border:1px solid var(--edge);box-shadow:inset 0 2px 4px rgba(0,0,0,.2);color:#fff;text-shadow:0 2px 3px rgba(0,0,0,.45)}
+.tcell:not(:disabled):hover{background:rgba(255,255,255,.6)}
+.tcell:disabled{cursor:default;opacity:1}
+.tcell.x{color:#ff7a66}
+.tcell.o{color:#ffe14d}
+.tcell.win{animation:winpulse .7s infinite alternate;box-shadow:0 0 0 3px #fff,0 0 12px 4px rgba(255,255,255,.9)}
+@media (prefers-reduced-motion:reduce){.tcell.win{animation:none}}
+#pong{flex:none;width:100%;height:auto;aspect-ratio:4/3;border-radius:8px;border:1px solid var(--edge);box-shadow:inset 0 2px 4px rgba(0,0,0,.25);background:#10201f}
 [hidden]{display:none!important}
