@@ -1,6 +1,8 @@
 // Plinkroom server: one shared room, JSON over WebSocket. Nothing is saved to disk.
 const http = require('http');
 const { WebSocketServer } = require('ws');
+const { startAccounts } = require('./accounts');
+const { createPm } = require('./pm');
 
 const PORT = process.env.PORT || 8080;
 const HISTORY_MAX = 50;      // text messages replayed to someone who signs in
@@ -11,13 +13,15 @@ const EDIT_MS = Number(process.env.EDIT_WINDOW_MS) || 4 * 60 * 1000; // messages
 const EDIT_GRACE = Number(process.env.EDIT_WINDOW_MS) ? 0 : 10000;
 const INVITE_MS = Number(process.env.INVITE_MS) || 45000;
 const PIC_RE = /^(?:[0-9a-f.]{1024}|[0-9a-f.]{100})$/; // 32 x 32 pixel picture (older 10 x 10 ones still accepted), one colour code (0-f) per pixel, "." = empty
-const GAME_TYPES = ['connect4', 'tictactoe', 'pong', 'battleship', 'tank', 'rps', 'dots'];
+const GAME_TYPES = ['connect4', 'tictactoe', 'pong', 'battleship', 'tank', 'rps', 'dots', 'plinko'];
 const RATE_MAX = Number(process.env.RATE_MAX) || 20; // messages per 5 seconds per connection
 
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Plinkroom server is running.\n');
 });
+let accounts = null; // set once the database is ready; null means Plinkermon accounts are off
+startAccounts().then((a) => { accounts = a; });
 const wss = new WebSocketServer({ server, maxPayload: 1.6 * 1024 * 1024 });
 
 let nextId = 1;
@@ -41,7 +45,10 @@ const inGame = new Map();  // user id -> game
 const invites = new Map(); // gid -> {gid,from,to,game,timer}
 let nextGame = 1;
 
-const busy = (id) => inGame.has(id) || [...invites.values()].some((i) => i.from === id || i.to === id);
+const gameBusy = (id) => inGame.has(id) || [...invites.values()].some((i) => i.from === id || i.to === id);
+const pmx = createPm({ getAccounts: () => accounts, users, byId, send, gameBusy });
+const busy = (id) => gameBusy(id) || pmx.busy(id);
+const cleanStake = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? Math.min(n, pmx.C.stakeMax) : 0; };
 const boardStr = (g) => g.board.join('');
 const other = (g, id) => (g.ids.R === id ? g.ids.Y : g.ids.R);
 const colorOf = (g, id) => (g.ids.R === id ? 'R' : g.ids.Y === id ? 'Y' : null);
@@ -99,7 +106,7 @@ function pongTick(g) {
     if (p.bx < -BALL * 2) scorer = 1; else if (p.bx > PW + BALL * 2) scorer = 0;
     if (scorer >= 0) {
       p.s[scorer]++;
-      if (p.s[scorer] >= PONG_WIN) { g.over = true; g.winner = scorer === 0 ? 'R' : 'Y'; status = 'win'; clearInterval(g.timer); g.timer = null; }
+      if (p.s[scorer] >= PONG_WIN) { g.over = true; g.winner = scorer === 0 ? 'R' : 'Y'; status = 'win'; clearInterval(g.timer); g.timer = null; pmx.settle(g); }
       else pongServe(g, scorer === 0 ? 1 : -1); // the ball goes to the side that has just lost the point
     }
   }
@@ -198,7 +205,7 @@ function tankTick(g) {
     if (killed[0] && !killed[1]) t.s[1]++; else if (killed[1] && !killed[0]) t.s[0]++;
     let st = 'round', extra = { x: killed.map((v) => (v ? 1 : 0)) };
     const w = t.s[0] >= TANK_WIN ? 'R' : t.s[1] >= TANK_WIN ? 'Y' : null;
-    if (w) { g.over = true; g.winner = w; st = 'win'; extra.by = w; clearInterval(g.timer); g.timer = null; }
+    if (w) { g.over = true; g.winner = w; st = 'win'; extra.by = w; clearInterval(g.timer); g.timer = null; pmx.settle(g); }
     else { t.phase = 'between'; t.until = now + 1800; }
     send2(tankMsg(g, st, extra));
     return;
@@ -219,11 +226,24 @@ function dbAdjBoxes(e) {
   if (e < 20) { const r = Math.floor(e / 4), c = e % 4, out = []; if (r > 0) out.push((r - 1) * 4 + c); if (r < 4) out.push(r * 4 + c); return out; }
   const j = e - 20, r = Math.floor(j / 5), c = j % 5, out = []; if (c > 0) out.push(r * 4 + c - 1); if (c < 4) out.push(r * 4 + c); return out;
 }
+// ---- plinko: both players pick a drop spot, the server drops both discs and keeps the score. 5 rounds, ties play on ----
+const PK_N = 7, PK_ROWS = 8, PK_VAL = [50, 20, 10, 20, 10, 20, 50], PK_ROUNDS = 5;
+function plinkoWalk(c) { // half-steps down the pegs; the pegs push toward the middle 70% of the time
+  let u = c + 0.5; const path = [u];
+  for (let i = 0; i < PK_ROWS; i++) {
+    let d;
+    if (u === 3.5) d = Math.random() < 0.5 ? -0.5 : 0.5;
+    else { const t = u > 3.5 ? -0.5 : 0.5; d = Math.random() < 0.7 ? t : -t; }
+    let n = u + d; if (n < 0 || n > PK_N) n = u - d;
+    u = n; path.push(u);
+  }
+  return path;
+}
 const RPS_WIN = 2; // first to 2 round wins
 const rpsBeats = (a, b) => (a - b + 3) % 3 === 1; // 0 rock, 1 paper, 2 scissors: paper beats rock, scissors beat paper, rock beats scissors
 
 function startGame(g, rematch) {
-  g.over = false; g.winner = null; g.rematch = new Set();
+  g.over = false; g.winner = null; g.rematch = new Set(); g.paid = false;
   g.turn = g.starter;
   if (g.type === 'connect4') g.board = Array(ROWS * COLS).fill('.');
   else if (g.type === 'tictactoe') g.board = Array(9).fill('.');
@@ -231,11 +251,12 @@ function startGame(g, rematch) {
   else if (g.type === 'tank') { g.board = []; g.turn = null; tankStart(g); }
   else if (g.type === 'dots') g.board = Array(DB_EDGES + 16).fill('.');
   else if (g.type === 'rps') { g.board = []; g.turn = null; g.rps = { s: { R: 0, Y: 0 }, pick: { R: null, Y: null } }; }
+  else if (g.type === 'plinko') { g.board = []; g.turn = null; g.pk = { round: 1, tot: { R: 0, Y: 0 }, pick: { R: null, Y: null } }; }
   else { g.board = []; g.turn = null; pongStart(g); }
   for (const color of ['R', 'Y']) {
     const me = byId(g.ids[color]), opp = byId(g.ids[color === 'R' ? 'Y' : 'R']);
     if (!me || !opp) continue;
-    const out = { t: 'game-start', gid: g.gid, game: g.type, you: color, opp: { id: opp.u.id, name: opp.u.name, pic: opp.u.pic }, turn: g.turn, board: boardStr(g), rematch: !!rematch };
+    const out = { t: 'game-start', gid: g.gid, game: g.type, you: color, opp: { id: opp.u.id, name: opp.u.name, pic: opp.u.pic }, turn: g.turn, board: boardStr(g), rematch: !!rematch, stake: g.stake || 0 };
     if (g.type === 'pong') out.state = pongState(g);
     if (g.type === 'tank') out.state = tankMsg(g, 'serve', { wait: g.tank.until - Date.now() });
     if (g.type === 'battleship') out.fleet = BS_FLEET;
@@ -245,6 +266,7 @@ function startGame(g, rematch) {
 
 function endGame(g, leaverId, why) {
   clearInterval(g.timer); g.timer = null;
+  if (!g.over && !g.paid && leaverId) pmx.settle(g, leaverId);
   games.delete(g.gid);
   inGame.delete(g.ids.R); inGame.delete(g.ids.Y);
   const leaver = byId(leaverId);
@@ -263,17 +285,27 @@ function handleGame(ws, u, m, now) {
     if (!u.ver || !target.u.ver || u.ver !== target.u.ver) return decline('version');
     if (busy(u.id)) return decline('selfbusy');
     if (busy(target.u.id)) return decline('busy');
-    const inv = { gid: nextGame++, from: u.id, to: target.u.id, game: m.game, timer: null };
-    inv.timer = setTimeout(() => {
-      if (!invites.has(inv.gid)) return;
-      invites.delete(inv.gid);
-      const a = byId(inv.from), b = byId(inv.to);
-      if (a) send(a.ws, { t: 'game-decline', gid: inv.gid, from: inv.to, name: b ? b.u.name : '', reason: 'noanswer' });
-      if (b) send(b.ws, { t: 'game-invite-cancel', gid: inv.gid, name: a ? a.u.name : '', reason: 'expired' });
-    }, INVITE_MS);
-    invites.set(inv.gid, inv);
-    send(ws, { t: 'game-invite-sent', gid: inv.gid, to: target.u.id, name: target.u.name, game: inv.game });
-    send(target.ws, { t: 'game-invite', gid: inv.gid, from: u.id, name: u.name, game: inv.game });
+    const stake = cleanStake(m.stake);
+    const make = () => {
+      const inv = { gid: nextGame++, from: u.id, to: target.u.id, game: m.game, stake, timer: null };
+      inv.timer = setTimeout(() => {
+        if (!invites.has(inv.gid)) return;
+        invites.delete(inv.gid);
+        const a = byId(inv.from), b = byId(inv.to);
+        if (a) send(a.ws, { t: 'game-decline', gid: inv.gid, from: inv.to, name: b ? b.u.name : '', reason: 'noanswer' });
+        if (b) send(b.ws, { t: 'game-invite-cancel', gid: inv.gid, name: a ? a.u.name : '', reason: 'expired' });
+      }, INVITE_MS);
+      invites.set(inv.gid, inv);
+      send(ws, { t: 'game-invite-sent', gid: inv.gid, to: target.u.id, name: target.u.name, game: inv.game, stake });
+      send(target.ws, { t: 'game-invite', gid: inv.gid, from: u.id, name: u.name, game: inv.game, stake });
+    };
+    if (!stake) return make();
+    if (!ws.acct || !target.ws.acct || ws.acct.id === target.ws.acct.id) return decline('noacct'); // a wager needs two Plinkermon accounts
+    pmx.canStake(ws.acct.id, target.ws.acct.id, stake).then((r) => {
+      if (r !== 'ok') return decline(r);
+      if (busy(u.id) || busy(target.u.id)) return decline('busy');
+      make();
+    });
   } else if (m.t === 'game-cancel') {
     const inv = invites.get(m.gid);
     if (!inv || inv.from !== u.id) return;
@@ -293,9 +325,18 @@ function handleGame(ws, u, m, now) {
     const a = byId(inv.from);
     if (!a) { send(ws, { t: 'game-invite-cancel', gid: inv.gid, name: '', reason: 'cancelled' }); return; }
     if (inGame.has(a.u.id) || inGame.has(u.id)) return;
-    const g = { gid: inv.gid, type: inv.game, ids: { R: a.u.id, Y: u.id }, board: [], over: false, winner: null, turn: 'R', starter: Math.random() < 0.5 ? 'R' : 'Y', rematch: new Set() };
-    games.set(g.gid, g); inGame.set(a.u.id, g); inGame.set(u.id, g);
-    startGame(g, false);
+    const aa = a.ws.acct, ba = ws.acct, both = aa && ba && aa.id !== ba.id; // plinks only move between two different accounts
+    const g = { gid: inv.gid, type: inv.game, ids: { R: a.u.id, Y: u.id }, board: [], over: false, winner: null, turn: 'R', starter: Math.random() < 0.5 ? 'R' : 'Y', rematch: new Set(), stake: both ? inv.stake : 0, acct: { R: both ? aa.id : null, Y: both ? ba.id : null }, paid: false };
+    const launch = () => {
+      if (inGame.has(a.u.id) || inGame.has(u.id)) return;
+      games.set(g.gid, g); inGame.set(a.u.id, g); inGame.set(u.id, g);
+      startGame(g, false);
+    };
+    if (!g.stake) return launch();
+    pmx.escrow(g).then((ok) => {
+      if (!ok) { send(a.ws, { t: 'game-decline', gid: inv.gid, from: u.id, name: u.name, reason: 'poor' }); send(ws, { t: 'game-invite-cancel', gid: inv.gid, name: a.u.name, reason: 'poor' }); return; }
+      launch();
+    });
   } else {
     const g = inGame.get(u.id);
     if (!g || g.gid !== m.gid) return;
@@ -367,6 +408,22 @@ function handleGame(ws, u, m, now) {
         g.rps.pick = { R: null, Y: null };
         for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
       }
+    } else if (m.t === 'game-move' && g.type === 'plinko') {
+      const color = colorOf(g, u.id), pk = g.pk;
+      if (g.over || !Number.isInteger(m.spot) || m.spot < 0 || m.spot >= PK_N || pk.pick[color] !== null) return;
+      pk.pick[color] = m.spot;
+      send(ws, { t: 'game-plinko', gid: g.gid, ev: 'picked', who: 'you' });
+      const opp = byId(other(g, u.id)); if (opp) send(opp.ws, { t: 'game-plinko', gid: g.gid, ev: 'picked', who: 'opp' });
+      if (pk.pick.R !== null && pk.pick.Y !== null) {
+        const paths = { R: plinkoWalk(pk.pick.R), Y: plinkoWalk(pk.pick.Y) };
+        const slots = { R: Math.floor(paths.R[PK_ROWS]), Y: Math.floor(paths.Y[PK_ROWS]) };
+        pk.tot.R += PK_VAL[slots.R]; pk.tot.Y += PK_VAL[slots.Y];
+        let status = 'play';
+        if (pk.round >= PK_ROUNDS && pk.tot.R !== pk.tot.Y) { status = 'win'; g.over = true; g.winner = pk.tot.R > pk.tot.Y ? 'R' : 'Y'; }
+        const out = { t: 'game-plinko', gid: g.gid, ev: 'reveal', round: pk.round, picks: { R: pk.pick.R, Y: pk.pick.Y }, paths, slots, tot: { R: pk.tot.R, Y: pk.tot.Y }, status, w: g.winner };
+        pk.round++; pk.pick = { R: null, Y: null };
+        for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+      }
     } else if (m.t === 'game-move' && g.type === 'battleship') {
       const color = colorOf(g, u.id), foe = color === 'R' ? 'Y' : 'R';
       if (g.over || g.bs.phase !== 'battle' || color !== g.turn || !Number.isInteger(m.cell) || m.cell < 0 || m.cell >= BS_N * BS_N || g.bs.shots[color].has(m.cell)) return;
@@ -397,7 +454,13 @@ function handleGame(ws, u, m, now) {
       if (opp) send(opp.ws, { t: 'game-rematch', gid: g.gid, from: u.id });
       if (g.rematch.has(g.ids.R) && g.rematch.has(g.ids.Y)) {
         g.starter = g.winner ? (g.winner === 'R' ? 'Y' : 'R') : (g.starter === 'R' ? 'Y' : 'R'); // the loser starts; after a draw it alternates
-        startGame(g, true);
+        if (g.stake > 0) { // the same wager again, if both can still pay it
+          pmx.escrow(g).then((ok) => {
+            if (!games.has(g.gid)) return;
+            if (!ok) { g.stake = 0; for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, { t: 'game-chat', gid: g.gid, name: 'Plinkermon', text: 'Not enough plinks for the wager again, so this rematch is just for fun.' }); } }
+            startGame(g, true);
+          });
+        } else startGame(g, true);
       }
     } else if (m.t === 'game-chat') {
       const text = clean(m.text, 200);
@@ -406,10 +469,36 @@ function handleGame(ws, u, m, now) {
     } else if (m.t === 'game-leave') {
       endGame(g, u.id, 'left');
     }
+    if (g.over && !g.paid && m.t !== 'game-leave') pmx.settle(g); // a finished game pays out exactly once
   }
 }
 
 // ---------------- connections ----------------
+
+// ---------------- Plinkermon accounts ----------------
+// acct-register / acct-login {name, pass}, acct-resume {token}, acct-logout {}. Every answer is one acct-result.
+// The password and token only travel over the connection and are never stored or logged as plain text.
+async function handleAcct(ws, m) {
+  const reply = (o) => send(ws, { t: 'acct-result', op: m.t.slice(5), ...o });
+  if (!accounts) return reply({ ok: false, reason: 'unavailable' });
+  if (ws.acctBusy) return reply({ ok: false, reason: 'busy' }); // one account request at a time per connection
+  ws.acctBusy = true;
+  try {
+    let r;
+    if (m.t === 'acct-register') r = await accounts.register(m.name, m.pass);
+    else if (m.t === 'acct-login') r = await accounts.login(m.name, m.pass);
+    else if (m.t === 'acct-resume') r = await accounts.resume(m.token);
+    else if (m.t === 'acct-logout') { await accounts.logout(m.token); const u0 = users.get(ws); if (u0) pmx.onLeave(u0); ws.acct = null; pmx.pushOnline(); return reply({ ok: true, out: true }); }
+    else return;
+    if (r.ok) { ws.acct = r.account; reply({ ok: true, account: r.account, token: r.token }); pmx.pushOnline(); return; }
+    ws.acct = null; pmx.pushOnline();
+    reply({ ok: false, reason: r.reason });
+  } catch (e) {
+    console.log('account error: ' + e.message);
+    reply({ ok: false, reason: 'unavailable' });
+  } finally { ws.acctBusy = false; }
+}
+
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -519,6 +608,10 @@ wss.on('connection', (ws) => {
       }
       if (m.t === 'call-decline' && typeof m.reason === 'string') out.reason = m.reason.slice(0, 20);
       send(target.ws, out);
+    } else if (m.t.startsWith('acct-')) {
+      handleAcct(ws, m);
+    } else if (m.t.startsWith('pm-')) {
+      pmx.handle(ws, u, m);
     } else if (m.t.startsWith('game-')) {
       handleGame(ws, u, m, now);
     }
@@ -534,6 +627,7 @@ wss.on('connection', (ws) => {
     }
     const g = inGame.get(u.id);
     if (g) endGame(g, u.id, 'left');
+    pmx.onLeave(u);
     users.delete(ws);
     broadcast({ t: 'left', id: u.id, name: u.name });
   });
