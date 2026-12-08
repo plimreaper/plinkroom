@@ -50,7 +50,7 @@
       </div>
     </aside>
     <div id="main" data-tab="chat">
-      <div id="tabs" role="tablist" aria-label="Sections"><button id="tabchat" type="button" role="tab" aria-selected="true" class="on">Chat</button><button id="tabgames" type="button" role="tab" aria-selected="false">Games<span id="gbadge" hidden></span></button></div>
+      <div id="tabs" role="tablist" aria-label="Sections"><button id="tabchat" type="button" role="tab" aria-selected="true" class="on">Chat</button><button id="tabgames" type="button" role="tab" aria-selected="false">Games<span id="gbadge" hidden></span></button><button id="tabpm" type="button" role="tab" aria-selected="false">Plinkermon</button></div>
       <div id="callbar" class="glass" hidden>
         <span id="calltxt"></span><span id="calltime"></span>
         <span class="grow"></span>
@@ -81,6 +81,11 @@
         <div id="soloscore" role="status" aria-live="polite"></div>
         <canvas id="solocv" width="400" height="400" role="img" aria-label="Game board"></canvas>
         <div class="row"><button id="solorestart" type="button" class="go">Restart</button></div>
+      </section>
+      <section id="pmview" aria-label="Plinkermon">
+        <div id="pmtv"><i class="pmant a"></i><i class="pmant b"></i>
+          <div id="pmbez"><div id="pmscr" role="region" aria-label="Plinkermon TV screen"></div><div id="pmfoot"><span>ch 03</span><span class="pmdials"><i></i><i></i></span></div></div>
+        </div>
       </section>
       <aside id="gamepanel" class="glass" aria-label="Game" hidden>
       <div class="ghead"><span id="gavatar"></span><div class="gtitle"><b id="gtitle">Connect 4</b><span id="gopp"></span></div><button id="gleave" type="button">Leave</button></div>
@@ -183,5 +188,6 @@
 </div>
 <script src="art.js"></script>
 <script src="solo.js"></script>
+<script src="plinkermon.js"></script>
 <script src="renderer.js"></script>
 </body></html>

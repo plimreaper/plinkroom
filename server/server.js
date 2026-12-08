@@ -1,6 +1,7 @@
 // Plinkroom server: one shared room, JSON over WebSocket. Nothing is saved to disk.
 const http = require('http');
 const { WebSocketServer } = require('ws');
+const { startAccounts } = require('./accounts');
 
 const PORT = process.env.PORT || 8080;
 const HISTORY_MAX = 50;      // text messages replayed to someone who signs in
@@ -18,6 +19,8 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Plinkroom server is running.\n');
 });
+let accounts = null; // set once the database is ready; null means Plinkermon accounts are off
+startAccounts().then((a) => { accounts = a; });
 const wss = new WebSocketServer({ server, maxPayload: 1.6 * 1024 * 1024 });
 
 let nextId = 1;
@@ -410,6 +413,31 @@ function handleGame(ws, u, m, now) {
 }
 
 // ---------------- connections ----------------
+
+// ---------------- Plinkermon accounts ----------------
+// acct-register / acct-login {name, pass}, acct-resume {token}, acct-logout {}. Every answer is one acct-result.
+// The password and token only travel over the connection and are never stored or logged as plain text.
+async function handleAcct(ws, m) {
+  const reply = (o) => send(ws, { t: 'acct-result', op: m.t.slice(5), ...o });
+  if (!accounts) return reply({ ok: false, reason: 'unavailable' });
+  if (ws.acctBusy) return reply({ ok: false, reason: 'busy' }); // one account request at a time per connection
+  ws.acctBusy = true;
+  try {
+    let r;
+    if (m.t === 'acct-register') r = await accounts.register(m.name, m.pass);
+    else if (m.t === 'acct-login') r = await accounts.login(m.name, m.pass);
+    else if (m.t === 'acct-resume') r = await accounts.resume(m.token);
+    else if (m.t === 'acct-logout') { await accounts.logout(m.token); ws.acct = null; return reply({ ok: true, out: true }); }
+    else return;
+    if (r.ok) { ws.acct = r.account; return reply({ ok: true, account: r.account, token: r.token }); }
+    ws.acct = null;
+    reply({ ok: false, reason: r.reason });
+  } catch (e) {
+    console.log('account error: ' + e.message);
+    reply({ ok: false, reason: 'unavailable' });
+  } finally { ws.acctBusy = false; }
+}
+
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -519,6 +547,8 @@ wss.on('connection', (ws) => {
       }
       if (m.t === 'call-decline' && typeof m.reason === 'string') out.reason = m.reason.slice(0, 20);
       send(target.ws, out);
+    } else if (m.t.startsWith('acct-')) {
+      handleAcct(ws, m);
     } else if (m.t.startsWith('game-')) {
       handleGame(ws, u, m, now);
     }

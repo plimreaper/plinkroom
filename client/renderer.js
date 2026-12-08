@@ -319,7 +319,7 @@ function mediaEl(md){
         $('#signin button.go').disabled = false; return;
       }
       if (call) endCall('Call ended: you lost connection to the server.', false);
-      gameConnectionLost();
+      gameConnectionLost(); window.PlinkMon.onLeft();
       setConn('Disconnected. Reconnecting...');
       users = []; renderBuddies();
       retryTimer = setTimeout(() => connect(serverUrl), Math.min(15000, 1000 * 2 ** retry++));
@@ -425,7 +425,7 @@ function mediaEl(md){
   function handle(m) {
     if (m.t === 'welcome') {
       const first = !joined;
-      me = m.you; users = m.users; joined = true; setConn(''); sendNp();
+      me = m.you; users = m.users; joined = true; setConn(''); sendNp(); window.PlinkMon.onJoined();
       $('#signin').hidden = true; $('#chat').hidden = false;
       $('#myname').textContent = me.name; $('#mymood').textContent = me.mood || '';
       $('#mystatus').value = me.status;
@@ -448,6 +448,7 @@ function mediaEl(md){
     else if (m.t === 'nudge') { addSys(m.name + ' sent you a nudge!'); shake(); sfx.nudge(); }
     else if (m.t === 'typing') { if (m.on) typers[m.id] = m.name; else delete typers[m.id]; renderTyping(); }
     else if (m.t === 'sent') onSent(m);
+    else if (m.t === 'acct-result') window.PlinkMon.onResult(m);
     else if (m.t === 'edited') onEdited(m);
     else if (m.t === 'edit-fail') onEditFail(m);
     else if (m.t === 'deleted') onDeleted(m.mid);
@@ -627,8 +628,8 @@ function mediaEl(md){
   const COLS = 7, ROWS = 6;
   let game = null, invite = null, leaveArm = 0, tab = 'chat', lobbyGame = 'connect4', soloOn = false;
   function setTab(t) {
-    tab = t; $('#main').dataset.tab = t; if (t === 'chat' && window.PlinkSolo) window.PlinkSolo.pause();
-    [['chat', '#tabchat'], ['games', '#tabgames']].forEach(([k, s]) => { const b = $(s); b.classList.toggle('on', k === t); b.setAttribute('aria-selected', k === t ? 'true' : 'false'); });
+    tab = t; $('#main').dataset.tab = t; if (t !== 'games' && window.PlinkSolo) window.PlinkSolo.pause();
+    [['chat', '#tabchat'], ['games', '#tabgames'], ['pm', '#tabpm']].forEach(([k, s]) => { const b = $(s); b.classList.toggle('on', k === t); b.setAttribute('aria-selected', k === t ? 'true' : 'false'); });
     if (t === 'games') $('#gbadge').hidden = true;
     else $('#gbadge').hidden = !(invite && invite.dir === 'in');
   }
@@ -1197,7 +1198,7 @@ function mediaEl(md){
     Array.from($('#rpspicks').children).forEach((b, i) => b.addEventListener('click', () => rpsPick(i)));
     $('#snakebtn').addEventListener('click', () => soloStart('snake')); $('#tetrisbtn').addEventListener('click', () => soloStart('tetris'));
     $('#soloback').addEventListener('click', soloStop); $('#solorestart').addEventListener('click', () => window.PlinkSolo.restart());
-    $('#tabchat').addEventListener('click', () => setTab('chat')); $('#tabgames').addEventListener('click', () => setTab('games'));
+    $('#tabchat').addEventListener('click', () => setTab('chat')); $('#tabgames').addEventListener('click', () => setTab('games')); $('#tabpm').addEventListener('click', () => setTab('pm')); window.PlinkMon.init({ send: sendJ, store });
     $('#grematch').addEventListener('click', () => { if (!game || !game.over) return; game.rematchMe = true; sendJ({ t: 'game-rematch', gid: game.gid }); renderGameUI(); });
     $('#gleave').addEventListener('click', () => {
       if (!game) return;
