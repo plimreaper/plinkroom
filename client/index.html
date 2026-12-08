@@ -50,7 +50,7 @@
       </div>
     </aside>
     <div id="main" data-tab="chat">
-      <div id="tabs" role="tablist" aria-label="Sections"><button id="tabchat" type="button" role="tab" aria-selected="true" class="on">Chat</button><button id="tabgames" type="button" role="tab" aria-selected="false">Games<span id="gbadge" hidden></span></button><button id="tabpm" type="button" role="tab" aria-selected="false">Plinkermon</button></div>
+      <div id="tabs" role="tablist" aria-label="Sections"><button id="tabchat" type="button" role="tab" aria-selected="true" class="on">Chat</button><button id="tabgames" type="button" role="tab" aria-selected="false">Games<span id="gbadge" hidden></span></button><button id="tabpm" type="button" role="tab" aria-selected="false">Plinkermon<span id="pmbadge" hidden></span></button></div>
       <div id="callbar" class="glass" hidden>
         <span id="calltxt"></span><span id="calltime"></span>
         <span class="grow"></span>
@@ -93,6 +93,7 @@
       <div id="board" role="group" aria-label="Connect 4 board"></div>
       <canvas id="pong" width="400" height="300" hidden role="img" aria-label="Pong court"></canvas>
       <div id="rps" hidden><div id="rpsscore" aria-live="polite"></div><div id="rpsres" role="status" aria-live="polite"></div><div id="rpspicks" class="row" role="group" aria-label="Your pick"><button type="button">Rock</button><button type="button">Paper</button><button type="button">Scissors</button></div></div>
+      <div id="plinko" hidden><canvas id="plcv" width="400" height="322" role="img" aria-label="Plinko boards: yours on the left, your opponent on the right"></canvas><div id="plspots" class="row" role="group" aria-label="Pick a drop spot"></div></div>
       <div id="bsctl" hidden>
         <div id="bstray" role="group" aria-label="Your ships"></div>
         <div class="row"><button id="bsrot" type="button" title="Turn the ship (R)">Rotate</button><button id="bsrand" type="button">Random</button><button id="bsready" type="button" class="go">Ready</button></div>
@@ -188,6 +189,9 @@
 </div>
 <script src="art.js"></script>
 <script src="solo.js"></script>
+<script src="pmdata.js"></script>
+<script src="pmgfx.js"></script>
+<script src="pmbattle.js"></script>
 <script src="plinkermon.js"></script>
 <script src="renderer.js"></script>
 </body></html>

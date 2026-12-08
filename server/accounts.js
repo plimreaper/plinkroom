@@ -27,6 +27,7 @@ function memoryStore() {
   const byLc = new Map(), byId = new Map(), sessions = new Map();
   return {
     kind: 'memory',
+    _byId: byId,
     async init() {},
     async getByName(lc) { return byLc.get(lc) || null; },
     async getById(id) { return byId.get(id) || null; },
@@ -52,6 +53,7 @@ function pgStore(url) {
   const q = (text, params) => pool.query(text, params);
   return {
     kind: 'postgres',
+    _pool: () => pool,
     async init() {
       const { Pool } = require('pg');
       pool = new Pool({ connectionString: url, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 15000 });
@@ -70,6 +72,7 @@ function pgStore(url) {
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
       await q('DELETE FROM sessions WHERE created_at < now() - interval \'90 days\'');
+      await require('./pmstore').pgPm(this).init();
     },
     async getByName(lc) { const r = await q('SELECT id, name, name_lc, pass_hash, plinks FROM accounts WHERE name_lc = $1', [lc]); return r.rows[0] || null; },
     async getById(id) { const r = await q('SELECT id, name, name_lc, pass_hash, plinks FROM accounts WHERE id = $1', [id]); return r.rows[0] || null; },
@@ -104,6 +107,8 @@ function createAccounts(store) {
   }
   return {
     kind: store.kind,
+    store,
+    pm: store.kind === 'memory' ? require('./pmstore').memoryPm(store) : require('./pmstore').pgPm(store),
     async register(name, pass) {
       if (typeof name !== 'string' || !NAME_RE.test(name)) return { ok: false, reason: 'badname' };
       if (typeof pass !== 'string' || pass.length < PASS_MIN || pass.length > PASS_MAX) return { ok: false, reason: 'badpass' };

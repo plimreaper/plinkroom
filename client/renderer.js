@@ -422,6 +422,16 @@ function mediaEl(md){
     }).catch(() => {});
   }
 
+  function onPm(m) {
+    window.PlinkMon.onMsg(m);
+    if (m.t === 'pm-plinks') {
+      const txt = m.why === 'wager-win' ? 'You won the wager: +' + m.delta + ' plinks.' : m.why === 'wager-loss' ? 'You lost the wager: ' + m.delta + ' plinks.' : m.why === 'wager-draw' ? 'Draw, wagers returned.'
+        : m.why === 'limit-pair' ? 'No plinks this time: you already played ' + (game ? game.opp.name : 'them') + ' 3 paid games today.' : m.why === 'limit-day' && !m.delta ? 'Daily plink limit reached.' : '+' + m.delta + ' plinks (' + m.plinks + ' total)';
+      const show = () => { if (game) addGameLine(txt, true); else addSys(txt); };
+      if (game && game.type === 'plinko' && pl.busy) setTimeout(show, 2300); else show(); // let the last discs land first
+    }
+  }
+  function pmNotify(text) { if (tab === 'pm') return; $('#pmbadge').hidden = false; addSys(text); tone([880, 660, 880], 'sine', 0.12, true); window.plink.win('flash'); }
   function handle(m) {
     if (m.t === 'welcome') {
       const first = !joined;
@@ -448,7 +458,7 @@ function mediaEl(md){
     else if (m.t === 'nudge') { addSys(m.name + ' sent you a nudge!'); shake(); sfx.nudge(); }
     else if (m.t === 'typing') { if (m.on) typers[m.id] = m.name; else delete typers[m.id]; renderTyping(); }
     else if (m.t === 'sent') onSent(m);
-    else if (m.t === 'acct-result') window.PlinkMon.onResult(m);
+    else if (m.t === 'acct-result') { window.PlinkMon.onResult(m); renderLobby(); }
     else if (m.t === 'edited') onEdited(m);
     else if (m.t === 'edit-fail') onEditFail(m);
     else if (m.t === 'deleted') onDeleted(m.mid);
@@ -459,6 +469,8 @@ function mediaEl(md){
     else if (m.t === 'game-start') onGameStart(m);
     else if (m.t === 'game-update') onGameUpdate(m);
     else if (m.t === 'game-rps') onRps(m);
+    else if (m.t === 'game-plinko') onPlinko(m);
+    else if (m.t.startsWith('pm-')) onPm(m);
     else if (m.t === 'game-state') onGameState(m);
     else if (m.t === 'game-placed') onBsPlaced(m);
     else if (m.t === 'game-place-fail') onBsPlaceFail(m);
@@ -623,13 +635,14 @@ function mediaEl(md){
   }
 
   // ---- games (the server keeps the real board and checks every move) ----
-  const GAMES = { connect4: { name: 'Connect 4' }, tictactoe: { name: 'Tic-tac-toe' }, pong: { name: 'Pong' }, battleship: { name: 'Battleships' }, tank: { name: 'Tank duel' }, rps: { name: 'Rock paper scissors' }, dots: { name: 'Dots and boxes' } };
-  const SIDE = { connect4: { R: 'Red', Y: 'Yellow' }, tictactoe: { R: 'X', Y: 'O' }, pong: { R: 'the left paddle', Y: 'the right paddle' }, battleship: { R: 'the red fleet', Y: 'the blue fleet' }, tank: { R: 'the orange tank', Y: 'the cyan tank' }, rps: { R: 'Red', Y: 'Blue' }, dots: { R: 'Red', Y: 'Blue' } };
+  const GAMES = { connect4: { name: 'Connect 4' }, tictactoe: { name: 'Tic-tac-toe' }, pong: { name: 'Pong' }, battleship: { name: 'Battleships' }, tank: { name: 'Tank duel' }, rps: { name: 'Rock paper scissors' }, dots: { name: 'Dots and boxes' }, plinko: { name: 'Plinko' } };
+  const SIDE = { connect4: { R: 'Red', Y: 'Yellow' }, tictactoe: { R: 'X', Y: 'O' }, pong: { R: 'the left paddle', Y: 'the right paddle' }, battleship: { R: 'the red fleet', Y: 'the blue fleet' }, tank: { R: 'the orange tank', Y: 'the cyan tank' }, rps: { R: 'Red', Y: 'Blue' }, dots: { R: 'Red', Y: 'Blue' }, plinko: { R: 'the blue disc', Y: 'the blue disc' } };
   const COLS = 7, ROWS = 6;
-  let game = null, invite = null, leaveArm = 0, tab = 'chat', lobbyGame = 'connect4', soloOn = false;
+  let game = null, invite = null, leaveArm = 0, tab = 'chat', lobbyGame = 'connect4', soloOn = false, lobbyStake = 0;
   function setTab(t) {
     tab = t; $('#main').dataset.tab = t; if (t !== 'games' && window.PlinkSolo) window.PlinkSolo.pause();
     [['chat', '#tabchat'], ['games', '#tabgames'], ['pm', '#tabpm']].forEach(([k, s]) => { const b = $(s); b.classList.toggle('on', k === t); b.setAttribute('aria-selected', k === t ? 'true' : 'false'); });
+    if (t === 'pm') $('#pmbadge').hidden = true;
     if (t === 'games') $('#gbadge').hidden = true;
     else $('#gbadge').hidden = !(invite && invite.dir === 'in');
   }
@@ -647,12 +660,17 @@ function mediaEl(md){
       const b = el('button', '', GAMES[k].name); b.type = 'button'; b.setAttribute('aria-pressed', k === lobbyGame ? 'true' : 'false');
       b.addEventListener('click', () => { lobbyGame = k; renderLobby(); }); lg.appendChild(b);
     });
+    const wrow = el('div', 'wager'), pmOn = window.PlinkMon.isLoggedIn(); wrow.appendChild(el('label', '', 'Wager: '));
+    const sel = el('select', ''); sel.id = 'lobbystake'; sel.setAttribute('aria-label', 'Wager in plinks');
+    [0, 5, 10, 25, 50, 100].forEach((v) => { const o = el('option', '', v ? v + ' plinks each' : 'No wager'); o.value = v; sel.appendChild(o); });
+    sel.value = pmOn ? lobbyStake : 0; sel.disabled = !pmOn; sel.addEventListener('change', () => { lobbyStake = Number(sel.value); });
+    wrow.appendChild(sel); wrow.appendChild(el('span', 'note', pmOn ? 'The winner takes both. You both need a Plinkermon account.' : 'Log in to Plinkermon (Plinkermon tab) to earn plinks and wager.')); lb.appendChild(wrow);
     const others = users.filter((u) => me && u.id !== me.id);
     if (!others.length) { lb.appendChild(el('p', 'note', 'Nobody else is online right now.')); return; }
     others.forEach((u) => {
       const row = el('div', 'lrow'); row.appendChild(avatar(u.pic, 28)); row.appendChild(el('b', '', u.name));
       const b = el('button', 'go', 'Play ' + GAMES[lobbyGame].name); b.type = 'button'; b.disabled = gameBusy();
-      b.addEventListener('click', () => sendInvite(u, lobbyGame)); row.appendChild(b); lb.appendChild(row);
+      b.addEventListener('click', () => sendInvite(u, lobbyGame, window.PlinkMon.isLoggedIn() ? lobbyStake : 0)); row.appendChild(b); lb.appendChild(row);
     });
   }
   const gameBusy = () => !!game || !!invite;
@@ -665,36 +683,38 @@ function mediaEl(md){
     $('#invaccept').hidden = invite.dir !== 'in';
     $('#invno').textContent = invite.dir === 'in' ? 'Decline' : 'Cancel';
     $('#invno').disabled = invite.dir === 'out' && !invite.gid;
-    $('#invtxt').textContent = invite.dir === 'in' ? invite.peer.name + ' invited you to play ' + name + '.' : 'Waiting for ' + invite.peer.name + ' to accept ' + name + '...';
+    const wg = invite.stake ? ' for ' + invite.stake + ' plinks each' : '';
+    $('#invtxt').textContent = invite.dir === 'in' ? invite.peer.name + ' invited you to play ' + name + wg + '.' : 'Waiting for ' + invite.peer.name + ' to accept ' + name + wg + '...';
   }
-  function sendInvite(u, key) {
+  function sendInvite(u, key, stake) {
     if (gameBusy()) return;
-    invite = { dir: 'out', peer: { id: u.id, name: u.name }, game: key, gid: null };
-    sendJ({ t: 'game-invite', to: u.id, game: key }); invUI();
+    invite = { dir: 'out', peer: { id: u.id, name: u.name }, game: key, gid: null, stake: stake || 0 };
+    sendJ({ t: 'game-invite', to: u.id, game: key, stake: stake || 0 }); invUI();
   }
   function onGameInvite(m) {
     if (!GAMES[m.game] || game || invite) { sendJ({ t: 'game-decline', gid: m.gid }); return; }
-    invite = { dir: 'in', gid: m.gid, peer: { id: m.from, name: m.name }, game: m.game };
+    invite = { dir: 'in', gid: m.gid, peer: { id: m.from, name: m.name }, game: m.game, stake: m.stake || 0 };
     $('#invaccept').disabled = false; invUI(); tone([880, 660, 880], 'sine', 0.12, true); window.plink.win('flash');
   }
   function onGameInviteSent(m) { if (invite && invite.dir === 'out' && invite.peer.id === m.to) { invite.gid = m.gid; invUI(); } }
   function onGameInviteCancel(m) {
     if (!invite || invite.gid !== m.gid) return;
     const n = invite.peer.name; invite = null; invUI();
-    addSys(m.reason === 'expired' ? 'The game invite from ' + n + ' expired.' : n + ' cancelled the game invite.');
+    addSys(m.reason === 'expired' ? 'The game invite from ' + n + ' expired.' : m.reason === 'poor' ? 'Not enough plinks for the wager, so the game was cancelled.' : n + ' cancelled the game invite.');
   }
   function onGameDecline(m) {
     if (!invite || invite.dir !== 'out') return;
     const n = invite.peer.name; invite = null; invUI();
     addSys({ declined: n + ' declined the game.', busy: n + ' is busy right now.', noanswer: n + ' did not answer the game invite.', offline: n + ' is not online.', selfbusy: 'Finish your current game first.',
-      version: n + ' is on a different version of Plinkroom. You both need the same version to play.' }[m.reason] || n + ' cannot play right now.');
+      version: n + ' is on a different version of Plinkroom. You both need the same version to play.',
+      noacct: 'A wager needs a Plinkermon account for both of you.', selfpoor: 'You do not have enough plinks for that wager.', theirpoor: n + ' does not have enough plinks for that wager.', poor: 'Someone does not have enough plinks for that wager.', unavailable: 'Wagers are not available right now.' }[m.reason] || n + ' cannot play right now.');
   }
 
   function buildBoard(type) {
     const bd = $('#board'); bd.textContent = '';
     bd.className = type === 'tictactoe' ? 'ttt' : type === 'battleship' ? 'bs' : type === 'dots' ? 'dab' : '';
-    $('#rps').hidden = type !== 'rps';
-    $('#board').hidden = type === 'pong' || type === 'tank' || type === 'rps'; $('#pong').hidden = type !== 'pong' && type !== 'tank';
+    $('#rps').hidden = type !== 'rps'; $('#plinko').hidden = type !== 'plinko';
+    $('#board').hidden = type === 'pong' || type === 'tank' || type === 'rps' || type === 'plinko'; $('#pong').hidden = type !== 'pong' && type !== 'tank';
     $('#bsctl').hidden = true; $('#bsmine').hidden = true; $('#board2').textContent = '';
     if (type === 'battleship') {
       for (let i = 0; i < 100; i++) {
@@ -714,7 +734,7 @@ function mediaEl(md){
       }
       return;
     }
-    if (type === 'pong' || type === 'rps') return;
+    if (type === 'pong' || type === 'rps' || type === 'plinko') return;
     if (type === 'dots') {
       for (let ar = 0; ar < 9; ar++) for (let ac = 0; ac < 9; ac++) {
         const rE = ar % 2 === 0, cE = ac % 2 === 0;
@@ -764,7 +784,7 @@ function mediaEl(md){
   }
   function renderBoard(anim) {
     if (game && game.type === 'dots') { renderDots(); return; }
-    if (game && game.type === 'rps') return;
+    if (game && (game.type === 'rps' || game.type === 'plinko')) return;
     if (game && game.type === 'tictactoe') { renderTTT(); return; }
     if (game && (game.type === 'pong' || game.type === 'tank')) return;
     if (game && game.type === 'battleship') { renderBs(); return; }
@@ -790,6 +810,7 @@ function mediaEl(md){
     else if (g.type === 'battleship') t = bsStatus(g);
     else if (g.type === 'tank') t = tankStatus(g);
     else if (g.type === 'rps') t = g.turn === null && !g.over ? 'First to 2 round wins.' : t;
+    else if (g.type === 'plinko') t = plinkoStatus(g);
     else if (g.type === 'pong') t = g.pong && g.pong.st === 'serve' ? 'Get ready...' : 'First to 7. Move with W / S or the arrow keys.';
     else t = g.turn === g.you ? 'Your turn' : 'Waiting for ' + g.opp.name + '...';
     if (g.type === 'pong' && g.status !== 'play') t += ' ' + g.pong.s[0] + ' - ' + g.pong.s[1];
@@ -797,7 +818,7 @@ function mediaEl(md){
     if (g.type === 'tank' && g.tank) t += ' (' + g.tank.s[0] + ' - ' + g.tank.s[1] + ')';
     $('#gstatus').textContent = t;
     $('#gtitle').textContent = GAMES[g.type].name;
-    $('#gopp').textContent = 'vs ' + g.opp.name + ' - you are ' + SIDE[g.type][g.you];
+    $('#gopp').textContent = 'vs ' + g.opp.name + ' - you are ' + SIDE[g.type][g.you] + (g.stake ? ' - wager: ' + g.stake + ' plinks each' : '');
     const rb = $('#grematch'); rb.hidden = !(g.over && !g.ended);
     rb.disabled = g.rematchMe; rb.textContent = g.rematchMe ? 'Waiting for ' + g.opp.name + '...' : g.rematchOpp ? 'Accept rematch' : 'Rematch';
     $('#gleave').textContent = g.ended || g.over ? 'Close' : 'Leave';
@@ -814,6 +835,7 @@ function mediaEl(md){
     if (m.game === 'tank') return pre + 'First to 5 wins.';
     if (m.game === 'battleship') return pre + 'Place your fleet, then press Ready.';
     if (m.game === 'rps') return pre + 'First to 2 round wins. Pick rock, paper or scissors.';
+    if (m.game === 'plinko') return pre + 'Pick a drop spot each round. Highest total after 5 rounds wins.' + (m.stake ? ' Wager: ' + m.stake + ' plinks each.' : '');
     if (m.game === 'dots') return pre + 'Draw lines, close a box to score and go again. ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.');
     return pre + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.');
   }
@@ -821,8 +843,8 @@ function mediaEl(md){
     invite = null;
     if (!GAMES[m.game]) return;
     if (soloOn) soloStop();
-    stopPong();
-    game = { gid: m.gid, type: m.game, you: m.you, opp: m.opp, turn: m.turn, board: m.board, over: false, ended: false, status: 'play', line: null, last: null, winner: null, rematchMe: false, rematchOpp: false, endNote: '' };
+    stopPong(); stopPlinko();
+    game = { gid: m.gid, type: m.game, you: m.you, opp: m.opp, stake: m.stake || 0, turn: m.turn, board: m.board, over: false, ended: false, status: 'play', line: null, last: null, winner: null, rematchMe: false, rematchOpp: false, endNote: '' };
     $('#gamepanel').hidden = false; $('#lobby').hidden = true; setTab('games');
     if (!m.rematch) {
       $('#gchatlog').textContent = '';
@@ -832,7 +854,7 @@ function mediaEl(md){
     } else addGameLine(startLine(m, true), true);
     window.plink.win('flash');
     buildBoard(m.game);
-    if (m.game === 'rps') startRps(); else if (m.game === 'pong') startPong(m.state); else if (m.game === 'tank') startTank(m.state); else if (m.game === 'battleship') startBs(m);
+    if (m.game === 'plinko') startPlinko(); else if (m.game === 'rps') startRps(); else if (m.game === 'pong') startPong(m.state); else if (m.game === 'tank') startTank(m.state); else if (m.game === 'battleship') startBs(m);
     invUI(); renderBoard(false); renderGameUI();
   }
   function onGameUpdate(m) {
@@ -882,6 +904,73 @@ function mediaEl(md){
     else if (m.w === null) tone([523, 523], 'sine', 0.08, false); else tone([m.w === you ? 660 : 330], 'sine', 0.1);
     setTimeout(() => { if (game === g && g.rps) { g.rps.lock = false; renderRps(); } }, 1900);
   }
+  // ---- plinko: both discs drop at once; the server picks the paths and keeps the score ----
+  const PLW = 176, PLH = 300, PLN = 7, PLSW = PLW / PLN, PLROWS = 8, PLVAL = [50, 20, 10, 20, 10, 20, 50], PLTOP = 34, PLRY = 26, PLSLOTY = PLH - 34, PLX = [8, 216];
+  const pl = { raf: 0, discs: [null, null], marks: [-1, -1], last: [-1, -1], tot: [0, 0], round: 1, state: 'pick', busy: false, ctx: null };
+  function plinkoStatus(g) {
+    if (g.ended || !pl) return g.endNote || '';
+    if (g.status === 'win') return (g.winner === g.you ? 'You win!' : g.opp.name + ' wins.') + ' ' + pl.tot[0] + ' - ' + pl.tot[1];
+    return 'Round ' + pl.round + '. You ' + pl.tot[0] + ' - ' + pl.tot[1] + ' ' + g.opp.name + (pl.state === 'wait' ? '. Waiting for ' + g.opp.name + '...' : '. Pick a spot!');
+  }
+  function stopPlinko() { cancelAnimationFrame(pl.raf); pl.raf = 0; pl.busy = false; }
+  function startPlinko() {
+    pl.discs = [null, null]; pl.marks = [-1, -1]; pl.last = [-1, -1]; pl.tot = [0, 0]; pl.round = 1; pl.state = 'pick'; pl.busy = false; pl.ctx = $('#plcv').getContext('2d');
+    const sp = $('#plspots'); sp.textContent = '';
+    for (let i = 0; i < PLN; i++) { const b = el('button', '', String(i + 1)); b.type = 'button'; b.setAttribute('aria-label', 'Drop spot ' + (i + 1)); b.addEventListener('click', () => plinkoPick(i)); sp.appendChild(b); }
+    plinkoButtons(); drawPlinko();
+  }
+  function plinkoButtons() { const g = game; Array.from($('#plspots').children).forEach((b) => { b.disabled = !g || g.over || g.ended || pl.state !== 'pick' || pl.busy; }); }
+  function plinkoPick(i) {
+    const g = game; if (!g || g.type !== 'plinko' || g.over || g.ended || pl.state !== 'pick' || pl.busy) return;
+    pl.state = 'wait'; pl.marks = [i, -1]; sendJ({ t: 'game-move', gid: g.gid, spot: i }); tone([440], 'sine', 0.06); plinkoButtons(); drawPlinko(); renderGameUI();
+  }
+  function plDot(g, x, y) { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }
+  function plBoard(g, k) {
+    const ox = PLX[k], col = k ? '#d64545' : '#2f6fd6';
+    g.save(); g.translate(ox, 22); g.fillStyle = '#f2f6e4'; g.fillRect(0, 0, PLW, PLH);
+    g.fillStyle = '#cfe0a0'; if (pl.marks[k] >= 0) g.fillRect(pl.marks[k] * PLSW, 0, PLSW, 12);
+    g.fillStyle = '#8a9a6a'; for (let i = 1; i < PLN; i++) g.fillRect(Math.round(i * PLSW) - 1, 0, 1, 8);
+    g.fillStyle = '#1a1a1a';
+    for (let r = 0; r < PLROWS; r++) { const y = PLTOP + r * PLRY; if (r % 2 === 0) for (let j = 0; j < PLN; j++) plDot(g, (j + 0.5) * PLSW, y); else for (let j = 0; j <= PLN; j++) plDot(g, j * PLSW, y); }
+    g.font = '9px "Press Start 2P", monospace'; g.textAlign = 'center';
+    for (let i = 0; i < PLN; i++) { const hot = pl.last[k] === i; g.fillStyle = hot ? col : '#cfe0a0'; g.fillRect(i * PLSW + 1, PLSLOTY, PLSW - 2, 30); g.fillStyle = hot ? '#fff' : '#1a1a1a'; g.fillText(PLVAL[i], (i + 0.5) * PLSW, PLSLOTY + 19); }
+    g.fillStyle = '#1a1a1a'; for (let i = 0; i <= PLN; i++) g.fillRect(Math.round(i * PLSW) - 1, PLSLOTY - 14, 2, 44);
+    const d = pl.discs[k]; if (d) { g.fillStyle = col; g.beginPath(); g.arc(d.x, d.y, 6, 0, 7); g.fill(); g.strokeStyle = '#1a1a1a'; g.lineWidth = 2; g.stroke(); }
+    g.restore();
+  }
+  function drawPlinko() {
+    const g = pl.ctx; if (!g) return;
+    g.fillStyle = '#3a3744'; g.fillRect(0, 0, 400, 322); plBoard(g, 0); plBoard(g, 1);
+    g.font = '9px "Press Start 2P", monospace'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('YOU', PLX[0] + PLW / 2, 15); g.fillText(game ? game.opp.name.slice(0, 12).toUpperCase() : '', PLX[1] + PLW / 2, 15);
+  }
+  function plinkoAnim(k, path) {
+    return new Promise((res) => {
+      const pts = [{ x: path[0] * PLSW, y: 6 }];
+      for (let i = 0; i < PLROWS; i++) pts.push({ x: path[i + 1] * PLSW, y: PLTOP + i * PLRY + (i === PLROWS - 1 ? 20 : PLRY * 0.55) });
+      pts.push({ x: path[PLROWS] * PLSW, y: PLSLOTY + 15 });
+      let i = 0, t0 = performance.now(); const seg = 170;
+      (function f(t) {
+        if (!game || game.type !== 'plinko') { res(); return; }
+        const p = (t - t0) / seg;
+        if (p >= 1) { i++; t0 = t; if (i >= pts.length - 1) { pl.discs[k] = null; res(); return; } }
+        const a = pts[i], b = pts[i + 1], q = Math.min(1, (t - t0) / seg); pl.discs[k] = { x: a.x + (b.x - a.x) * q, y: a.y + (b.y - a.y) * q + (q < 0.5 ? 0 : 0) };
+        drawPlinko(); requestAnimationFrame(f);
+      })(t0);
+    });
+  }
+  async function onPlinko(m) {
+    const g = game; if (!g || g.gid !== m.gid || g.type !== 'plinko') return;
+    if (m.ev === 'picked') { if (m.who === 'opp') { pl.marks[1] = 0; tone([520], 'sine', 0.05); } return; }
+    const you = g.you, opp = you === 'R' ? 'Y' : 'R';
+    pl.busy = true; pl.state = 'drop'; pl.marks = [m.picks[you], m.picks[opp]]; plinkoButtons();
+    await Promise.all([plinkoAnim(0, m.paths[you]), plinkoAnim(1, m.paths[opp])]);
+    if (game !== g) return;
+    pl.last = [Math.floor(m.paths[you][PLROWS]), Math.floor(m.paths[opp][PLROWS])]; pl.tot = [m.tot[you], m.tot[opp]]; pl.round = m.round + 1; pl.busy = false;
+    addGameLine('Round ' + m.round + ': you got ' + PLVAL[pl.last[0]] + ', ' + g.opp.name + ' got ' + PLVAL[pl.last[1]] + '.', true);
+    if (m.status === 'win') { g.over = true; g.status = 'win'; g.winner = m.w; pl.state = 'over'; if (m.w === you) sfx.hi(); else sfx.bye(); }
+    else { pl.state = 'pick'; tone([pl.last[0] >= 50 ? 880 : 440], 'sine', 0.08); }
+    drawPlinko(); plinkoButtons(); renderGameUI();
+  }
   // ---- pong: the server moves everything, this only draws it and sends up / down / stop ----
   const pg = { raf: 0, dir: 0, keys: new Set(), keep: 0, t0: 0, last: 0, myY: 150, hitFlash: 0 };
   const PWID = 400, PHGT = 300, PADH = 64, PADW = 8, PADX = 14, BALLR = 6, PSPD = 280;
@@ -908,7 +997,7 @@ function mediaEl(md){
     pg.keep = setInterval(() => { if (pg.dir !== 0) pongSendDir(true); }, 250); // a steady "still holding" signal
     pg.raf = requestAnimationFrame(drawPong);
   }
-  function stopPong() { cancelAnimationFrame(pg.raf); pg.raf = 0; clearInterval(pg.keep); pg.keys.clear(); pg.dir = 0; tk.mask = 0; tk.sent = -1; }
+  function stopPong() { stopPlinko(); cancelAnimationFrame(pg.raf); pg.raf = 0; clearInterval(pg.keep); pg.keys.clear(); pg.dir = 0; tk.mask = 0; tk.sent = -1; }
   function onGameState(m) {
     if (m.k) { onTankState(m); return; }
     if (!game || game.gid !== m.gid || game.type !== 'pong') return;
@@ -1168,7 +1257,7 @@ function mediaEl(md){
   }
   function onGameEnded(m) {
     if (!game || game.gid !== m.gid) return;
-    stopPong(); game.ended = true; game.endNote = (m.name || 'Your opponent') + ' left the game.';
+    stopPong(); game.ended = true; game.endNote = (m.name || 'Your opponent') + ' left the game.'; if (game.stake && !game.over) addGameLine('They left, so you win the wager!', true);
     addGameLine(game.endNote, true); renderBoard(false); renderGameUI(); sfx.bye();
   }
   function closeGameUI() { stopPong(); game = null; $('#gamepanel').hidden = true; invUI(); }
@@ -1198,7 +1287,7 @@ function mediaEl(md){
     Array.from($('#rpspicks').children).forEach((b, i) => b.addEventListener('click', () => rpsPick(i)));
     $('#snakebtn').addEventListener('click', () => soloStart('snake')); $('#tetrisbtn').addEventListener('click', () => soloStart('tetris'));
     $('#soloback').addEventListener('click', soloStop); $('#solorestart').addEventListener('click', () => window.PlinkSolo.restart());
-    $('#tabchat').addEventListener('click', () => setTab('chat')); $('#tabgames').addEventListener('click', () => setTab('games')); $('#tabpm').addEventListener('click', () => setTab('pm')); window.PlinkMon.init({ send: sendJ, store });
+    $('#tabchat').addEventListener('click', () => setTab('chat')); $('#tabgames').addEventListener('click', () => setTab('games')); $('#tabpm').addEventListener('click', () => setTab('pm')); window.PlinkMon.init({ send: sendJ, store, tone, notify: pmNotify });
     $('#grematch').addEventListener('click', () => { if (!game || !game.over) return; game.rematchMe = true; sendJ({ t: 'game-rematch', gid: game.gid }); renderGameUI(); });
     $('#gleave').addEventListener('click', () => {
       if (!game) return;

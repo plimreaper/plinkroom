@@ -1,7 +1,7 @@
 {
   "name": "plinkroom",
   "productName": "Plinkroom",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "description": "A Frutiger Aero chat room",
   "author": "Plinkroom",
   "main": "main.js",
@@ -20,7 +20,7 @@
     "appId": "app.plinkroom.client",
     "productName": "Plinkroom",
     "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "index.html", "styles.css", "aero-bg.jpg", "renderer.js", "solo.js", "plinkermon.js", "fonts/**/*", "art.js", "music/**/*", "doomserver.js", "doom/**/*", "config.json"],
+    "files": ["main.js", "preload.js", "index.html", "styles.css", "aero-bg.jpg", "renderer.js", "solo.js", "pmdata.js", "pmgfx.js", "pmbattle.js", "plinkermon.js", "fonts/**/*", "art.js", "music/**/*", "doomserver.js", "doom/**/*", "config.json"],
     "win": { "target": "nsis" },
     "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true },
     "linux": { "target": "AppImage", "category": "Network", "maintainer": "Plinkroom <plinkroom@example.com>" },

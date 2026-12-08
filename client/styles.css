@@ -461,4 +461,58 @@ button.mt.danger{color:#fff;background:#d4301a;border-color:#8a1c0e}
 #pmscr .pmchan{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:420px}
 #pmfoot{display:flex;justify-content:space-between;align-items:center;padding:12px 8px 2px;font-family:"Press Start 2P",ui-monospace,monospace;font-size:9px;color:#d3d1c7}
 .pmdials{display:flex;gap:8px}.pmdials i{display:block;width:20px;height:20px;border-radius:50%;background:#b4b2a9;border:3px solid #3f3b45}
+#pmbadge{display:inline-block;width:10px;height:10px;margin-left:7px;border-radius:50%;background:#e23a22;border:1px solid #fff;vertical-align:middle}
+#pmscr{height:clamp(440px,74vh,660px);min-height:0}
+#pmscr .pmbody{min-height:0;overflow-y:auto;overflow-x:hidden;padding:2px 4px 8px}
+#pmscr .pmbody.top{justify-content:flex-start}
+#pmscr .pmbody.battle{justify-content:flex-start;gap:6px;overflow-y:auto}
+#pmscr small{display:block;font-size:7px;color:#3f4a24;margin-top:2px}
+#pmscr .pmbtn:disabled{opacity:.45;cursor:default}#pmscr .pmbtn:disabled:hover{background:#fff}
+#pmscr .pmtoast{font-size:9px;background:#f2f6e4;border:3px solid #1a1a1a;padding:6px 8px;max-width:380px;align-self:center}
+#pmscr .pmpop{background:#fff6c0;border:3px solid #1a1a1a;padding:8px;width:min(360px,100%);display:flex;flex-direction:column;gap:8px;align-self:center}
+#pmscr .pmchan .pmbtn{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:150px}
+#pmscr .pmpackpic{width:48px;height:64px;image-rendering:pixelated}
+#pmscr .pmpackpic.shake{width:96px;height:128px;animation:pmshake .5s linear infinite}
+@keyframes pmshake{0%,100%{transform:rotate(0)}20%{transform:rotate(-8deg) translateX(-3px)}40%{transform:rotate(8deg) translateX(3px)}60%{transform:rotate(-6deg)}80%{transform:rotate(6deg)}}
+#pmscr canvas{image-rendering:pixelated}
+#pmscr .pmcard{width:min(320px,100%);height:auto;border:3px solid #1a1a1a;box-shadow:4px 4px 0 rgba(0,0,0,.35)}
+#pmscr .pmcard.flip{animation:pmflip .45s ease-out}
+#pmscr .pmcard.glow{animation:pmflip .45s ease-out,pmglow 1.2s ease-in-out .45s 2}
+@keyframes pmflip{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes pmglow{0%,100%{filter:none}50%{filter:brightness(1.25) saturate(1.3)}}
+#pmscr .pmgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;width:100%}
+#pmscr .pmthumb{display:flex;flex-direction:column;align-items:center;gap:2px;font-family:inherit;font-size:7px;line-height:1.3;padding:5px 2px;background:#fff;color:#1a1a1a;border:3px solid #1a1a1a;border-radius:4px;cursor:pointer;box-shadow:none;text-shadow:none;min-width:0}
+#pmscr .pmthumb:hover{background:#e3efc4}
+#pmscr .pmthumb.sh{background:#dcebff}
+#pmscr .pmthumb.on,#pmscr .pmthumb.pick{outline:3px solid #2f6fd6;outline-offset:1px;background:#e3efc4}
+#pmscr .pmthumb.arm{background:#ffe08a}
+#pmscr .pmthumb span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pmscr .pmsprite{width:48px;height:48px;image-rendering:pixelated}
+#pmscr .pmslots{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+#pmscr .pmslots .pmthumb,#pmscr .pmslot{width:88px}
+#pmscr .pmslot{display:flex;align-items:center;justify-content:center;min-height:76px;border:3px dashed #5a6a34;font-size:10px;color:#5a6a34}
+#pmscr .pmbook{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px;width:100%}
+#pmscr .pmslotbtn{display:flex;flex-direction:column;align-items:center;font-family:inherit;font-size:7px;padding:4px 2px;background:#f2f6e4;color:#1a1a1a;border:3px solid #1a1a1a;border-radius:4px;cursor:pointer;min-width:0;box-shadow:none;text-shadow:none}
+#pmscr .pmslotbtn.none{opacity:.55;cursor:default;background:#cfe0a0}
+#pmscr .pmslotbtn .sil{filter:brightness(0) opacity(.45)}
+#pmscr .pmslotbtn span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#pmscr .pmplayers{display:flex;flex-direction:column;gap:6px;width:min(380px,100%)}
+#pmscr .pmprow{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#f2f6e4;border:3px solid #1a1a1a;padding:6px 8px;font-size:9px}
+#pmscr .pmtcols{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+#pmscr .pmtcol{min-width:120px}
+#pmscr .pmbcv{width:100%;max-width:576px;height:auto;aspect-ratio:3/2;border:4px solid #1a1a1a;background:#e3efc4;image-rendering:pixelated;flex:none}
+#pmscr .pmdlg{width:100%;max-width:576px;min-height:56px;box-sizing:border-box;background:#f2f6e4;border:4px double #1a1a1a;padding:8px 10px;font-size:10px;line-height:1.7;text-align:left;flex:none}
+#pmscr .pmbinfo{display:flex;justify-content:space-between;gap:10px;width:100%;max-width:576px;font-size:8px;flex:none}
+#pmscr .pmdots{display:flex;gap:14px}.pmdotg{display:flex;align-items:center;gap:4px}
+#pmscr .pmdotg i{display:inline-block;width:9px;height:9px;border:2px solid #1a1a1a;border-radius:50%}#pmscr .pmdotg i.on{background:#d83a3a}#pmscr .pmdotg i.off{background:transparent;opacity:.5}
+#pmscr .pmbmenu{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;max-width:576px;flex:none}
+#pmscr .pmbmenu .pmbtn{display:flex;align-items:center;justify-content:center;gap:6px;text-align:center}
+#pmscr .pmbmenu .pmbtn.good{background:#d4f0b0}#pmscr .pmbmenu .pmbtn.bad{background:#f0d4b0}
+#pmscr .pmbmenu .pmsprite{width:24px;height:24px}
+.wager{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0}
+#plinko{display:flex;flex-direction:column;align-items:center;gap:8px}
+#plcv{flex:none;width:100%;max-width:400px;height:auto;aspect-ratio:400/322;border-radius:8px;border:1px solid var(--edge)}
+#plspots{justify-content:center;gap:6px;flex-wrap:wrap}
+#plspots button{min-width:40px;min-height:40px}
+@media (prefers-reduced-motion:reduce){#pmscr .pmpackpic.shake,#pmscr .pmcard.flip,#pmscr .pmcard.glow{animation:none}}
 [hidden]{display:none!important}
