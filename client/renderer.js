@@ -60,7 +60,7 @@
     document.documentElement.setAttribute('data-theme', t);
     $('#art').innerHTML = window.PlinkArt[t]();
     $('#theme').value = t; store.set('plinkroom-theme', t);
-    try { window.plink.setNativeTheme(t === 'obsidian' ? 'dark' : 'light'); } catch {}
+    try { window.plink.setNativeTheme(t === 'obsidian' || t === 'deepsea' ? 'dark' : 'light'); } catch {}
   }
 
   // ---- ui ----
@@ -250,7 +250,7 @@ function mediaEl(md){
       c.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === c) { e.preventDefault(); open(); } });
       box.appendChild(c);
     });
-    renderMe();
+    renderMe(); renderLobby();
     if (!$('#pcard').hidden) renderCard();
   }
 
@@ -457,7 +457,11 @@ function mediaEl(md){
     else if (m.t === 'game-decline') onGameDecline(m);
     else if (m.t === 'game-start') onGameStart(m);
     else if (m.t === 'game-update') onGameUpdate(m);
+    else if (m.t === 'game-rps') onRps(m);
     else if (m.t === 'game-state') onGameState(m);
+    else if (m.t === 'game-placed') onBsPlaced(m);
+    else if (m.t === 'game-place-fail') onBsPlaceFail(m);
+    else if (m.t === 'game-battle') onBsBattle(m);
     else if (m.t === 'game-rematch') onGameRematch(m);
     else if (m.t === 'game-chat') onGameChat(m);
     else if (m.t === 'game-ended') onGameEnded(m);
@@ -618,15 +622,43 @@ function mediaEl(md){
   }
 
   // ---- games (the server keeps the real board and checks every move) ----
-  const GAMES = { connect4: { name: 'Connect 4' }, tictactoe: { name: 'Tic-tac-toe' }, pong: { name: 'Pong' } };
-  const SIDE = { connect4: { R: 'Red', Y: 'Yellow' }, tictactoe: { R: 'X', Y: 'O' }, pong: { R: 'the left paddle', Y: 'the right paddle' } };
+  const GAMES = { connect4: { name: 'Connect 4' }, tictactoe: { name: 'Tic-tac-toe' }, pong: { name: 'Pong' }, battleship: { name: 'Battleships' }, tank: { name: 'Tank duel' }, rps: { name: 'Rock paper scissors' }, dots: { name: 'Dots and boxes' } };
+  const SIDE = { connect4: { R: 'Red', Y: 'Yellow' }, tictactoe: { R: 'X', Y: 'O' }, pong: { R: 'the left paddle', Y: 'the right paddle' }, battleship: { R: 'the red fleet', Y: 'the blue fleet' }, tank: { R: 'the orange tank', Y: 'the cyan tank' }, rps: { R: 'Red', Y: 'Blue' }, dots: { R: 'Red', Y: 'Blue' } };
   const COLS = 7, ROWS = 6;
-  let game = null, invite = null, leaveArm = 0;
+  let game = null, invite = null, leaveArm = 0, tab = 'chat', lobbyGame = 'connect4', soloOn = false;
+  function setTab(t) {
+    tab = t; $('#main').dataset.tab = t; if (t === 'chat' && window.PlinkSolo) window.PlinkSolo.pause();
+    [['chat', '#tabchat'], ['games', '#tabgames']].forEach(([k, s]) => { const b = $(s); b.classList.toggle('on', k === t); b.setAttribute('aria-selected', k === t ? 'true' : 'false'); });
+    if (t === 'games') $('#gbadge').hidden = true;
+    else $('#gbadge').hidden = !(invite && invite.dir === 'in');
+  }
+  function soloStart(kind) {
+    if (game) return;
+    soloOn = true; $('#solotitle').textContent = kind === 'tetris' ? 'Tetris' : 'Snake';
+    $('#solo').hidden = false; $('#lobby').hidden = true;
+    window.PlinkSolo.start(kind, $('#solocv'), { score: (t) => { $('#soloscore').textContent = t; } });
+  }
+  function soloStop() { if (window.PlinkSolo) window.PlinkSolo.stop(); soloOn = false; $('#solo').hidden = true; renderLobby(); }
+  function renderLobby() {
+    const lg = $('#lobbygames'), lb = $('#lobbybuds'); if (!lg || !lb) return;
+    $('#lobby').hidden = !!game || soloOn; lg.textContent = ''; lb.textContent = '';
+    Object.keys(GAMES).forEach((k) => {
+      const b = el('button', '', GAMES[k].name); b.type = 'button'; b.setAttribute('aria-pressed', k === lobbyGame ? 'true' : 'false');
+      b.addEventListener('click', () => { lobbyGame = k; renderLobby(); }); lg.appendChild(b);
+    });
+    const others = users.filter((u) => me && u.id !== me.id);
+    if (!others.length) { lb.appendChild(el('p', 'note', 'Nobody else is online right now.')); return; }
+    others.forEach((u) => {
+      const row = el('div', 'lrow'); row.appendChild(avatar(u.pic, 28)); row.appendChild(el('b', '', u.name));
+      const b = el('button', 'go', 'Play ' + GAMES[lobbyGame].name); b.type = 'button'; b.disabled = gameBusy();
+      b.addEventListener('click', () => sendInvite(u, lobbyGame)); row.appendChild(b); lb.appendChild(row);
+    });
+  }
   const gameBusy = () => !!game || !!invite;
 
   function invUI() {
     const bar = $('#invbar'); bar.hidden = !invite;
-    renderBuddies();
+    renderBuddies(); if (tab !== 'games') $('#gbadge').hidden = !(invite && invite.dir === 'in');
     if (!invite) return;
     const name = GAMES[invite.game].name;
     $('#invaccept').hidden = invite.dir !== 'in';
@@ -659,8 +691,19 @@ function mediaEl(md){
 
   function buildBoard(type) {
     const bd = $('#board'); bd.textContent = '';
-    bd.className = type === 'tictactoe' ? 'ttt' : '';
-    $('#board').hidden = type === 'pong'; $('#pong').hidden = type !== 'pong';
+    bd.className = type === 'tictactoe' ? 'ttt' : type === 'battleship' ? 'bs' : type === 'dots' ? 'dab' : '';
+    $('#rps').hidden = type !== 'rps';
+    $('#board').hidden = type === 'pong' || type === 'tank' || type === 'rps'; $('#pong').hidden = type !== 'pong' && type !== 'tank';
+    $('#bsctl').hidden = true; $('#bsmine').hidden = true; $('#board2').textContent = '';
+    if (type === 'battleship') {
+      for (let i = 0; i < 100; i++) {
+        const b = el('button', 'bcell'); b.type = 'button';
+        b.addEventListener('click', () => bsClick(i)); b.addEventListener('mouseenter', () => { if (game && game.bs) { game.bs.hover = i; renderBs(); } }); b.addEventListener('focus', () => { if (game && game.bs) { game.bs.hover = i; renderBs(); } });
+        bd.appendChild(b);
+      }
+      for (let i = 0; i < 100; i++) $('#board2').appendChild(el('div', 'mcell'));
+      return;
+    }
     $('#board').setAttribute('aria-label', (GAMES[type] || GAMES.connect4).name + ' board');
     if (type === 'tictactoe') {
       for (let i = 0; i < 9; i++) {
@@ -670,7 +713,19 @@ function mediaEl(md){
       }
       return;
     }
-    if (type === 'pong') return;
+    if (type === 'pong' || type === 'rps') return;
+    if (type === 'dots') {
+      for (let ar = 0; ar < 9; ar++) for (let ac = 0; ac < 9; ac++) {
+        const rE = ar % 2 === 0, cE = ac % 2 === 0;
+        if (rE && cE) { bd.appendChild(el('span', 'dd')); continue; }
+        if (!rE && !cE) { const b = el('span', 'db'); b.dataset.box = ((ar - 1) / 2) * 4 + (ac - 1) / 2; bd.appendChild(b); continue; }
+        const idx = rE ? (ar / 2) * 4 + (ac - 1) / 2 : 20 + ((ar - 1) / 2) * 5 + ac / 2;
+        const b = el('button', 'de ' + (rE ? 'h' : 'v')); b.type = 'button'; b.dataset.edge = idx; b.setAttribute('aria-label', 'Line ' + (idx + 1));
+        b.addEventListener('click', () => { if (!game || game.over || game.ended || game.turn !== game.you || game.board[idx] !== '.') return; sendJ({ t: 'game-move', gid: game.gid, edge: idx }); });
+        bd.appendChild(b);
+      }
+      return;
+    }
     for (let c = 0; c < COLS; c++) {
       const col = el('button', 'bcol'); col.type = 'button'; col.setAttribute('aria-label', 'Drop a piece in column ' + (c + 1));
       for (let r = 0; r < ROWS; r++) col.appendChild(el('span', 'cell'));
@@ -694,9 +749,24 @@ function mediaEl(md){
       b.setAttribute('aria-label', 'Square ' + (i + 1) + (ch === 'R' ? ', X' : ch === 'Y' ? ', O' : ', empty'));
     }
   }
+  function dotsScore(g) { const s = { R: 0, Y: 0 }; for (let b = 0; b < 16; b++) { const o = g.board[44 + b]; if (o === 'R' || o === 'Y') s[o]++; } return s; }
+  function renderDots() {
+    const g = game; if (!g) return;
+    const mine = !g.over && !g.ended && g.turn === g.you;
+    Array.from($('#board').children).forEach((n) => {
+      if (n.dataset.edge !== undefined) {
+        const i = Number(n.dataset.edge), o = g.board[i];
+        n.className = 'de ' + (i < 20 ? 'h' : 'v') + (o === 'R' ? ' r' : o === 'Y' ? ' y' : '') + (g.last && g.last.i === i ? ' last' : '');
+        n.disabled = !mine || o !== '.';
+      } else if (n.dataset.box !== undefined) { const o = g.board[44 + Number(n.dataset.box)]; n.className = 'db' + (o === 'R' ? ' r' : o === 'Y' ? ' y' : ''); }
+    });
+  }
   function renderBoard(anim) {
+    if (game && game.type === 'dots') { renderDots(); return; }
+    if (game && game.type === 'rps') return;
     if (game && game.type === 'tictactoe') { renderTTT(); return; }
-    if (game && game.type === 'pong') return;
+    if (game && (game.type === 'pong' || game.type === 'tank')) return;
+    if (game && game.type === 'battleship') { renderBs(); return; }
     const cols = $('#board').children, g = game; if (!g) return;
     const mine = !g.over && !g.ended && g.turn === g.you;
     for (let c = 0; c < COLS; c++) {
@@ -716,9 +786,14 @@ function mediaEl(md){
     if (g.ended) t = g.endNote;
     else if (g.status === 'win') t = g.winner === g.you ? 'You win!' : g.opp.name + ' wins.';
     else if (g.status === 'draw') t = 'It is a draw.';
+    else if (g.type === 'battleship') t = bsStatus(g);
+    else if (g.type === 'tank') t = tankStatus(g);
+    else if (g.type === 'rps') t = g.turn === null && !g.over ? 'First to 2 round wins.' : t;
     else if (g.type === 'pong') t = g.pong && g.pong.st === 'serve' ? 'Get ready...' : 'First to 7. Move with W / S or the arrow keys.';
     else t = g.turn === g.you ? 'Your turn' : 'Waiting for ' + g.opp.name + '...';
     if (g.type === 'pong' && g.status !== 'play') t += ' ' + g.pong.s[0] + ' - ' + g.pong.s[1];
+    if (g.type === 'dots') { const sc = dotsScore(g), me = sc[g.you], op = sc[g.you === 'R' ? 'Y' : 'R']; t += ' (you ' + me + ' - ' + op + ' ' + g.opp.name + ')'; }
+    if (g.type === 'tank' && g.tank) t += ' (' + g.tank.s[0] + ' - ' + g.tank.s[1] + ')';
     $('#gstatus').textContent = t;
     $('#gtitle').textContent = GAMES[g.type].name;
     $('#gopp').textContent = 'vs ' + g.opp.name + ' - you are ' + SIDE[g.type][g.you];
@@ -732,31 +807,79 @@ function mediaEl(md){
     if (!sys) { d.appendChild(el('b', '', name + ': ')); d.appendChild(document.createTextNode(text)); } else d.textContent = text;
     log.appendChild(d); log.scrollTop = log.scrollHeight;
   }
+  function startLine(m, again) {
+    const pre = again ? 'Rematch! ' : 'Game started. ';
+    if (m.game === 'pong') return pre + 'First to 7 wins.';
+    if (m.game === 'tank') return pre + 'First to 5 wins.';
+    if (m.game === 'battleship') return pre + 'Place your fleet, then press Ready.';
+    if (m.game === 'rps') return pre + 'First to 2 round wins. Pick rock, paper or scissors.';
+    if (m.game === 'dots') return pre + 'Draw lines, close a box to score and go again. ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.');
+    return pre + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.');
+  }
   function onGameStart(m) {
     invite = null;
     if (!GAMES[m.game]) return;
+    if (soloOn) soloStop();
     stopPong();
     game = { gid: m.gid, type: m.game, you: m.you, opp: m.opp, turn: m.turn, board: m.board, over: false, ended: false, status: 'play', line: null, last: null, winner: null, rematchMe: false, rematchOpp: false, endNote: '' };
-    $('#gamepanel').hidden = false; $('#chat').classList.add('ingame');
+    $('#gamepanel').hidden = false; $('#lobby').hidden = true; setTab('games');
     if (!m.rematch) {
       $('#gchatlog').textContent = '';
       const av = $('#gavatar'); av.textContent = ''; av.appendChild(avatar(m.opp.pic, 34));
-      addGameLine(m.game === 'pong' ? 'Game started. First to 7 wins.' : 'Game started. ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
+      addGameLine(startLine(m, false), true);
       sfx.hi();
-    } else addGameLine(m.game === 'pong' ? 'Rematch! First to 7 wins.' : 'Rematch! ' + (m.turn === m.you ? 'You go first.' : m.opp.name + ' goes first.'), true);
+    } else addGameLine(startLine(m, true), true);
     window.plink.win('flash');
     buildBoard(m.game);
-    if (m.game === 'pong') startPong(m.state);
+    if (m.game === 'rps') startRps(); else if (m.game === 'pong') startPong(m.state); else if (m.game === 'tank') startTank(m.state); else if (m.game === 'battleship') startBs(m);
     invUI(); renderBoard(false); renderGameUI();
   }
   function onGameUpdate(m) {
     if (!game || game.gid !== m.gid) return;
+    if (game.type === 'battleship') { onBsUpdate(m); return; }
     game.board = m.board; game.turn = m.turn; game.last = m.last; game.status = m.status; game.line = m.line || null;
     if (m.status !== 'play') { game.over = true; game.winner = m.status === 'win' ? m.by : null; }
     renderBoard(true); renderGameUI();
     if (m.status === 'win') { if (m.by === game.you) sfx.hi(); else sfx.bye(); }
     else if (m.status === 'draw') tone([523, 523], 'sine', 0.1, false);
     else { tone([m.by === game.you ? 440 : 520], 'sine', 0.08); if (m.by !== game.you) window.plink.win('flash'); }
+  }
+  // ---- rock paper scissors: the server keeps both picks secret until each player has chosen ----
+  const RPS_NAMES = ['Rock', 'Paper', 'Scissors'];
+  function startRps() {
+    game.rps = { s: { R: 0, Y: 0 }, picked: null, oppPicked: false, lock: false, res: null };
+    renderRps();
+  }
+  function rpsPick(i) {
+    const g = game; if (!g || g.type !== 'rps' || g.over || g.ended || g.rps.lock || g.rps.picked !== null) return;
+    g.rps.picked = i; sendJ({ t: 'game-move', gid: g.gid, pick: i }); renderRps(); tone([440], 'sine', 0.06);
+  }
+  function renderRps() {
+    const g = game; if (!g || g.type !== 'rps') return;
+    const r = g.rps, opp = g.you === 'R' ? 'Y' : 'R';
+    let t;
+    if (r.res && (r.lock || g.over)) {
+      t = 'You: ' + RPS_NAMES[r.res.mine] + '  /  ' + g.opp.name + ': ' + RPS_NAMES[r.res.theirs] + '. ' + (r.res.w === null ? 'Tie, go again.' : r.res.w === g.you ? 'You win the round!' : g.opp.name + ' wins the round.');
+    } else if (r.picked !== null) t = 'You picked ' + RPS_NAMES[r.picked] + '. Waiting for ' + g.opp.name + '...';
+    else t = r.oppPicked ? g.opp.name + ' has picked. Your turn to choose!' : 'Pick one!';
+    $('#rpsres').textContent = t;
+    $('#rpsscore').textContent = 'You ' + r.s[g.you] + ' - ' + r.s[opp] + ' ' + g.opp.name;
+    Array.from($('#rpspicks').children).forEach((b, i) => {
+      b.disabled = g.over || g.ended || r.lock || r.picked !== null;
+      b.setAttribute('aria-pressed', r.picked === i ? 'true' : 'false');
+    });
+  }
+  function onRps(m) {
+    const g = game; if (!g || g.gid !== m.gid || g.type !== 'rps') return;
+    if (m.ev === 'picked') { if (m.who === 'opp') { g.rps.oppPicked = true; tone([520], 'sine', 0.05); } renderRps(); return; }
+    const you = g.you, opp = you === 'R' ? 'Y' : 'R';
+    g.rps.s = m.s; g.rps.res = { mine: m.picks[you], theirs: m.picks[opp], w: m.w };
+    g.rps.picked = null; g.rps.oppPicked = false; g.rps.lock = true;
+    if (m.status === 'win') { g.over = true; g.status = 'win'; g.winner = m.w; }
+    renderRps(); renderGameUI();
+    if (m.status === 'win') { if (m.w === you) sfx.hi(); else sfx.bye(); }
+    else if (m.w === null) tone([523, 523], 'sine', 0.08, false); else tone([m.w === you ? 660 : 330], 'sine', 0.1);
+    setTimeout(() => { if (game === g && g.rps) { g.rps.lock = false; renderRps(); } }, 1900);
   }
   // ---- pong: the server moves everything, this only draws it and sends up / down / stop ----
   const pg = { raf: 0, dir: 0, keys: new Set(), keep: 0, t0: 0, last: 0, myY: 150, hitFlash: 0 };
@@ -784,8 +907,9 @@ function mediaEl(md){
     pg.keep = setInterval(() => { if (pg.dir !== 0) pongSendDir(true); }, 250); // a steady "still holding" signal
     pg.raf = requestAnimationFrame(drawPong);
   }
-  function stopPong() { cancelAnimationFrame(pg.raf); pg.raf = 0; clearInterval(pg.keep); pg.keys.clear(); pg.dir = 0; }
+  function stopPong() { cancelAnimationFrame(pg.raf); pg.raf = 0; clearInterval(pg.keep); pg.keys.clear(); pg.dir = 0; tk.mask = 0; tk.sent = -1; }
   function onGameState(m) {
+    if (m.k) { onTankState(m); return; }
     if (!game || game.gid !== m.gid || game.type !== 'pong') return;
     const prev = game.pong, mineIdx = game.you === 'R' ? 0 : 1;
     game.pong = { ...m, at: performance.now() };
@@ -826,6 +950,213 @@ function mediaEl(md){
     if (st.st === 'serve') { const left = Math.max(0, st.wait - (now - st.at)); c.fillStyle = '#fff'; c.font = '700 30px "Plink Title", sans-serif'; c.fillText(String(Math.ceil(left / 600)), PWID / 2, PHGT / 2 + 74); }
     pg.raf = requestAnimationFrame(drawPong);
   }
+
+  // ---- battleship: you place your fleet, then take turns firing; the server keeps the layouts secret ----
+  const BSN = 10;
+  const bsOcc = (ships, skip) => { const s = new Map(); ships.forEach((sh, k) => { if (sh.x < 0 || k === skip) return; for (let j = 0; j < sh.len; j++) s.set((sh.y + (sh.dir ? j : 0)) * BSN + sh.x + (sh.dir ? 0 : j), k); }); return s; };
+  function bsFits(ships, k, x, y, dir) {
+    const occ = bsOcc(ships, k), len = ships[k].len;
+    for (let j = 0; j < len; j++) { const cx = x + (dir ? 0 : j), cy = y + (dir ? j : 0); if (cx < 0 || cy < 0 || cx >= BSN || cy >= BSN || occ.has(cy * BSN + cx)) return false; }
+    return true;
+  }
+  function startBs(m) {
+    game.bs = { phase: 'place', ships: (m.fleet || [5, 4, 3, 3, 2]).map((len) => ({ len, x: -1, y: -1, dir: 0 })), sel: 0, dir: 0, hover: -1, ready: false, oppReady: false, shots: new Map(), incoming: new Map(), sunk: new Set(), mySunk: new Set(), reveal: null, msg: '' };
+    $('#bsctl').hidden = false; $('#bsmine').hidden = true;
+    renderBs();
+  }
+  function bsTray() {
+    const b = game.bs, tray = $('#bstray'); tray.textContent = '';
+    b.ships.forEach((sh, k) => {
+      const btn = el('button', 'bst' + (sh.x >= 0 ? ' placed' : '') + (k === b.sel ? ' sel' : '')); btn.type = 'button';
+      btn.setAttribute('aria-label', 'Ship of length ' + sh.len + (sh.x >= 0 ? ', placed' : ', not placed')); btn.setAttribute('aria-pressed', String(k === b.sel));
+      for (let j = 0; j < sh.len; j++) btn.appendChild(el('i'));
+      btn.disabled = b.ready;
+      btn.addEventListener('click', () => { b.sel = k; if (sh.x >= 0) { sh.x = -1; sh.y = -1; } renderBs(); renderGameUI(); });
+      tray.appendChild(btn);
+    });
+  }
+  function bsNextSel(b) { const k = b.ships.findIndex((s) => s.x < 0); b.sel = k; }
+  function bsClick(i) {
+    const g = game; if (!g || !g.bs || g.over || g.ended) return;
+    const b = g.bs, x = i % BSN, y = Math.floor(i / BSN);
+    if (b.phase === 'place') {
+      if (b.ready) return;
+      const occ = bsOcc(b.ships, -1);
+      if (occ.has(i) && (b.sel < 0 || !bsFits(b.ships, b.sel, x, y, b.dir) || b.ships[b.sel].x >= 0)) { const k = occ.get(i); b.ships[k].x = -1; b.ships[k].y = -1; b.sel = k; b.dir = b.ships[k].dir; renderBs(); renderGameUI(); return; }
+      if (b.sel < 0) return;
+      if (!bsFits(b.ships, b.sel, x, y, b.dir)) { tone([200], 'square', 0.05); return; }
+      Object.assign(b.ships[b.sel], { x, y, dir: b.dir }); bsNextSel(b); renderBs(); renderGameUI(); tone([420], 'sine', 0.05);
+    } else if (b.phase === 'battle' && g.turn === g.you && !b.shots.has(i)) sendJ({ t: 'game-move', gid: g.gid, cell: i });
+  }
+  function bsRotate() { const g = game; if (!g || !g.bs || g.bs.phase !== 'place' || g.bs.ready) return; g.bs.dir = g.bs.dir ? 0 : 1; renderBs(); }
+  function bsRandom() {
+    const g = game; if (!g || !g.bs || g.bs.phase !== 'place' || g.bs.ready) return;
+    const b = g.bs; b.ships.forEach((s) => { s.x = -1; s.y = -1; });
+    for (let k = 0; k < b.ships.length; k++) {
+      for (let tries = 0; tries < 500; tries++) { const dir = Math.random() < 0.5 ? 0 : 1, x = Math.floor(Math.random() * BSN), y = Math.floor(Math.random() * BSN); if (bsFits(b.ships, k, x, y, dir)) { Object.assign(b.ships[k], { x, y, dir }); break; } }
+    }
+    bsNextSel(b); renderBs(); renderGameUI();
+  }
+  function bsReady() {
+    const g = game; if (!g || !g.bs || g.bs.ready || g.bs.ships.some((s) => s.x < 0)) return;
+    g.bs.ready = true; sendJ({ t: 'game-place', gid: g.gid, ships: g.bs.ships.map((s) => ({ x: s.x, y: s.y, len: s.len, dir: s.dir })) });
+    renderBs(); renderGameUI();
+  }
+  function onBsPlaced(m) {
+    if (!game || game.gid !== m.gid || !game.bs) return;
+    if (m.who === 'opp') { game.bs.oppReady = true; addGameLine(game.opp.name + ' has placed their fleet.', true); }
+    renderBs(); renderGameUI();
+  }
+  function onBsPlaceFail(m) { if (!game || game.gid !== m.gid || !game.bs) return; game.bs.ready = false; addGameLine('That layout was not accepted, please try again.', true); renderBs(); renderGameUI(); }
+  function onBsBattle(m) {
+    if (!game || game.gid !== m.gid || !game.bs) return;
+    game.bs.phase = 'battle'; game.turn = m.turn; $('#bsctl').hidden = true; $('#bsmine').hidden = false;
+    addGameLine(m.turn === game.you ? 'Battle begins. You fire first.' : 'Battle begins. ' + game.opp.name + ' fires first.', true);
+    window.plink.win('flash'); tone([392, 523], 'sine', 0.09); renderBs(); renderGameUI();
+  }
+  function onBsUpdate(m) {
+    const g = game, b = g.bs; if (!b) return;
+    const mine = m.by === g.you;
+    (mine ? b.shots : b.incoming).set(m.cell, m.res);
+    if (m.ship) m.ship.forEach((c) => (mine ? b.sunk : b.mySunk).add(c));
+    g.turn = m.turn; g.status = m.status;
+    if (m.status === 'win') { g.over = true; g.winner = m.by; b.reveal = m.fleets; }
+    if (m.res === 'sunk') addGameLine(mine ? 'You sunk a ship!' : g.opp.name + ' sunk one of your ships.', true);
+    renderBs(); renderGameUI();
+    if (m.status === 'win') { if (mine) sfx.hi(); else sfx.bye(); }
+    else if (m.res === 'miss') tone([mine ? 330 : 280], 'sine', 0.08);
+    else { tone([mine ? 660 : 180, mine ? 880 : 140], 'square', 0.07); if (!mine) window.plink.win('flash'); }
+  }
+  function bsStatus(g) {
+    const b = g.bs; if (!b) return '';
+    if (b.phase === 'place') {
+      if (b.ready) return b.oppReady ? 'Starting...' : 'Waiting for ' + g.opp.name + ' to place their fleet...';
+      const left = b.ships.filter((s) => s.x < 0).length;
+      return left ? 'Place your ships (' + left + ' left). Click a ship, then the grid.' : 'Fleet ready. Press Ready.';
+    }
+    return g.turn === g.you ? 'Your turn. Fire at the enemy waters!' : 'Waiting for ' + g.opp.name + ' to fire...';
+  }
+  function bsKeyOk(e) { const tag = (e.target && e.target.tagName) || ''; return !(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'); }
+  function onBsKey(e) { if (game && game.type === 'battleship' && (e.key === 'r' || e.key === 'R') && bsKeyOk(e) && !e.ctrlKey && !e.metaKey) bsRotate(); }
+  function renderBs() {
+    const g = game; if (!g || !g.bs) return;
+    const b = g.bs, cells = $('#board').children, mini = $('#board2').children, mineTurn = !g.over && !g.ended && g.turn === g.you;
+    if (b.phase === 'place') {
+      const occ = bsOcc(b.ships, -1), prev = new Map();
+      let valid = true;
+      if (!b.ready && b.sel >= 0 && b.hover >= 0 && b.ships[b.sel].x < 0) {
+        const hx = b.hover % BSN, hy = Math.floor(b.hover / BSN), len = b.ships[b.sel].len; valid = bsFits(b.ships, b.sel, hx, hy, b.dir);
+        for (let j = 0; j < len; j++) { const cx = hx + (b.dir ? 0 : j), cy = hy + (b.dir ? j : 0); if (cx < BSN && cy < BSN) prev.set(cy * BSN + cx, 1); }
+      }
+      for (let i = 0; i < 100; i++) {
+        const c = cells[i]; c.className = 'bcell' + (occ.has(i) ? ' ship' : '') + (prev.has(i) ? (valid ? ' pv' : ' pvbad') : '');
+        c.disabled = b.ready; c.textContent = '';
+        c.setAttribute('aria-label', 'Row ' + (Math.floor(i / BSN) + 1) + ', column ' + (i % BSN + 1) + (occ.has(i) ? ', ship' : ', water'));
+      }
+      bsTray();
+      $('#bsrot').disabled = b.ready; $('#bsrand').disabled = b.ready; $('#bsready').disabled = b.ready || b.ships.some((s) => s.x < 0);
+      $('#bsready').textContent = b.ready ? 'Ready!' : 'Ready';
+      return;
+    }
+    const ghost = new Set(); if (b.reveal) { const f = b.reveal[g.you === 'R' ? 'Y' : 'R']; f.forEach((sh) => sh.forEach((c) => ghost.add(c))); }
+    const mineOcc = bsOcc(b.ships, -1);
+    for (let i = 0; i < 100; i++) {
+      const c = cells[i], r = b.shots.get(i), sunk = b.sunk.has(i);
+      c.className = 'bcell' + (r ? (sunk ? ' sunk' : r === 'miss' ? ' miss' : ' hit') : ghost.has(i) ? ' ship ghost' : '') + (mineTurn && !r ? ' live' : '');
+      c.textContent = r === 'miss' ? '•' : r ? '×' : '';
+      c.disabled = !mineTurn || !!r;
+      c.setAttribute('aria-label', 'Row ' + (Math.floor(i / BSN) + 1) + ', column ' + (i % BSN + 1) + (r ? (sunk ? ', sunk ship' : r === 'miss' ? ', miss' : ', hit') : ', unknown'));
+      const m = mini[i], inc = b.incoming.get(i);
+      m.className = 'mcell' + (mineOcc.has(i) ? ' ship' : '') + (inc ? (b.mySunk.has(i) ? ' sunk' : inc === 'miss' ? ' miss' : ' hit') : '');
+    }
+  }
+
+  // ---- tank duel: the server moves tanks and shots, this draws them and sends which keys are held ----
+  const tk = { keys: new Set(), mask: 0, sent: -1, shots: 0, keep: 0, last: 0 };
+  const TKW = 400, TKH = 300, TKR = 11;
+  const TKWALLS = [[190, 125, 20, 50], [80, 50, 16, 80], [304, 170, 16, 80], [130, 200, 90, 14], [180, 86, 90, 14]];
+  const TKCOL = ['#ff8a3d', '#3df0ff'];
+  function tankMask() { const k = tk.keys; return (k.has('l') ? 1 : 0) | (k.has('r') ? 2 : 0) | (k.has('u') ? 4 : 0) | (k.has('d') ? 8 : 0); }
+  function tankSend(force, fired) {
+    if (!game || game.type !== 'tank' || game.over || game.ended) return;
+    const m = tankMask(); if (m === tk.sent && !force && !fired) return;
+    tk.sent = m; sendJ({ t: 'game-input', gid: game.gid, m, n: tk.shots });
+  }
+  function onTankKey(e, down) {
+    if (!game || game.type !== 'tank' || game.over || game.ended) return;
+    const tag = (e.target && e.target.tagName) || '', typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (e.target && e.target.id === 'text') return;
+    let k = null;
+    if (e.key === 'ArrowLeft') k = 'l'; else if (e.key === 'ArrowRight') k = 'r'; else if (e.key === 'ArrowUp') k = 'u'; else if (e.key === 'ArrowDown') k = 'd';
+    else if (!typing) { const c = e.key.toLowerCase(); if (c === 'a') k = 'l'; else if (c === 'd') k = 'r'; else if (c === 'w') k = 'u'; else if (c === 's') k = 'd'; else if (e.key === ' ' || c === 'f') k = 'fire'; }
+    if (!k) return;
+    e.preventDefault();
+    if (k === 'fire') { if (down && !e.repeat) { tk.shots++; tankSend(true, true); } return; }
+    if (down) tk.keys.add(k); else tk.keys.delete(k);
+    tankSend();
+  }
+  function tankStatus(g) {
+    const t = g.tank;
+    if (!t) return '';
+    if (t.st === 'serve') return 'Get ready...';
+    return 'Drive with arrows or WASD, fire with Space. First to 5.';
+  }
+  function startTank(state) {
+    stopPong(); tk.keys.clear(); tk.mask = 0; tk.sent = -1; tk.shots = 0; tk.last = performance.now();
+    game.tank = { ...state, at: performance.now(), disp: state.T.map((x) => x.slice()) };
+    pg.keep = setInterval(() => { if (tankMask() !== 0) tankSend(true); }, 250);
+    pg.raf = requestAnimationFrame(drawTank);
+  }
+  function onTankState(m) {
+    if (!game || game.gid !== m.gid || game.type !== 'tank') return;
+    const prev = game.tank, mine = game.you === 'R' ? 0 : 1;
+    game.tank = { ...m, at: performance.now(), disp: prev && !m.reset ? prev.disp : m.T.map((x) => x.slice()) };
+    if (m.reset) game.tank.disp = m.T.map((x) => x.slice());
+    if (prev && m.B.length > prev.B.length) tone([140], 'square', 0.05);
+    if (m.st === 'round' || m.st === 'win') {
+      const dead = m.x || [0, 0], iDied = dead[mine], foeDied = dead[1 - mine];
+      tone(iDied && !foeDied ? [200, 120] : [520, 700], 'sawtooth', 0.12);
+      addGameLine(iDied && foeDied ? 'Both tanks were destroyed.' : foeDied ? 'You hit ' + game.opp.name + '!' : game.opp.name + ' hit you.', true);
+      if (m.st === 'win') { game.over = true; game.status = 'win'; game.winner = m.by; drawTank(performance.now()); stopPong(); if (m.by === game.you) sfx.hi(); else sfx.bye(); }
+      game.tank.banner = performance.now();
+    }
+    if (prev && prev.st !== m.st) renderGameUI(); else if (m.st === 'round') renderGameUI();
+  }
+  function drawTank(now) {
+    const g = game; if (!g || g.type !== 'tank') { pg.raf = 0; return; }
+    const cv = $('#pong'), c = cv.getContext('2d'), t = g.tank, cs = getComputedStyle(document.documentElement);
+    const col = (v, d) => (cs.getPropertyValue(v).trim() || d);
+    for (let i = 0; i < 2; i++) {
+      const d = t.disp[i], s = t.T[i];
+      d[0] += (s[0] - d[0]) * 0.55; d[1] += (s[1] - d[1]) * 0.55;
+      let da = s[2] - d[2]; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI; d[2] += da * 0.55; d[3] = s[3];
+    }
+    const grd = c.createLinearGradient(0, 0, 0, TKH); grd.addColorStop(0, col('--b2', '#2a6f77')); grd.addColorStop(1, col('--b3', '#1a4a52'));
+    c.fillStyle = '#10201f'; c.fillRect(0, 0, TKW, TKH); c.globalAlpha = .85; c.fillStyle = grd; c.fillRect(0, 0, TKW, TKH); c.globalAlpha = 1;
+    c.fillStyle = 'rgba(0,0,0,.4)'; c.fillRect(0, 0, TKW, TKH);
+    c.strokeStyle = 'rgba(255,255,255,.07)'; c.lineWidth = 1; c.beginPath(); for (let x = 20; x < TKW; x += 20) { c.moveTo(x, 0); c.lineTo(x, TKH); } for (let y = 20; y < TKH; y += 20) { c.moveTo(0, y); c.lineTo(TKW, y); } c.stroke();
+    TKWALLS.forEach((w) => { c.fillStyle = 'rgba(255,255,255,.78)'; c.fillRect(w[0], w[1], w[2], w[3]); c.strokeStyle = 'rgba(0,0,0,.45)'; c.lineWidth = 2; c.strokeRect(w[0] + 1, w[1] + 1, w[2] - 2, w[3] - 2); });
+    c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = 4; c.strokeRect(2, 2, TKW - 4, TKH - 4);
+    c.fillStyle = '#fff'; t.B.forEach((b) => { c.beginPath(); c.arc(b[0], b[1], 3, 0, 7); c.fill(); });
+    const mine = g.you === 'R' ? 0 : 1;
+    for (let i = 0; i < 2; i++) {
+      const d = t.disp[i]; c.save(); c.translate(d[0], d[1]); c.rotate(d[2]);
+      if (!d[3]) { c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 3; c.beginPath(); c.moveTo(-9, -9); c.lineTo(9, 9); c.moveTo(9, -9); c.lineTo(-9, 9); c.stroke(); }
+      else {
+        c.fillStyle = '#222'; c.fillRect(-12, -10, 24, 5); c.fillRect(-12, 5, 24, 5);
+        c.fillStyle = TKCOL[i]; c.fillRect(-10, -7, 20, 14);
+        c.fillStyle = 'rgba(255,255,255,.55)'; c.fillRect(-10, -7, 20, 4);
+        c.fillStyle = TKCOL[i]; c.fillRect(2, -2.5, 15, 5); c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 1; c.strokeRect(2, -2.5, 15, 5);
+        c.beginPath(); c.arc(0, 0, 5, 0, 7); c.fill(); c.stroke();
+        if (i === mine) { c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.strokeRect(-13, -11, 26, 22); }
+      }
+      c.restore();
+    }
+    c.font = '700 22px "Plink Title", sans-serif'; c.textAlign = 'center';
+    c.fillStyle = TKCOL[0]; c.fillText(String(t.s[0]), 40, 26); c.fillStyle = TKCOL[1]; c.fillText(String(t.s[1]), TKW - 40, 26);
+    if (t.st === 'serve') { const left = Math.max(0, t.wait - (now - t.at)); c.fillStyle = '#fff'; c.font = '700 40px "Plink Title", sans-serif'; c.fillText(String(Math.ceil(left / 600)), TKW / 2, TKH / 2 + 14); }
+    pg.raf = requestAnimationFrame(drawTank);
+  }
   function onGameRematch(m) {
     if (!game || game.gid !== m.gid) return;
     game.rematchOpp = true; addGameLine(game.opp.name + ' wants a rematch.', true); renderGameUI();
@@ -839,7 +1170,7 @@ function mediaEl(md){
     stopPong(); game.ended = true; game.endNote = (m.name || 'Your opponent') + ' left the game.';
     addGameLine(game.endNote, true); renderBoard(false); renderGameUI(); sfx.bye();
   }
-  function closeGameUI() { stopPong(); game = null; $('#gamepanel').hidden = true; $('#chat').classList.remove('ingame'); invUI(); }
+  function closeGameUI() { stopPong(); game = null; $('#gamepanel').hidden = true; invUI(); }
   function leaveGame() {
     if (!game) return;
     if (!game.ended) { sendJ({ t: 'game-leave', gid: game.gid }); if (!game.over) addSys('You left the game.'); }
@@ -851,9 +1182,11 @@ function mediaEl(md){
   }
   function initGames() {
     buildBoard('connect4');
-    document.addEventListener('keydown', (e) => onPongKey(e, true));
-    document.addEventListener('keyup', (e) => onPongKey(e, false));
-    window.addEventListener('blur', () => { pg.keys.clear(); pongSendDir(); });
+    document.addEventListener('keydown', (e) => { onPongKey(e, true); onTankKey(e, true); onBsKey(e); });
+    document.addEventListener('keyup', (e) => { onPongKey(e, false); onTankKey(e, false); });
+    window.addEventListener('blur', () => { pg.keys.clear(); pongSendDir(); tk.keys.clear(); tankSend(); });
+    $('#bsrot').addEventListener('click', bsRotate); $('#bsrand').addEventListener('click', bsRandom); $('#bsready').addEventListener('click', bsReady);
+    $('#board').addEventListener('mouseleave', () => { if (game && game.bs) { game.bs.hover = -1; renderBs(); } });
     $('#invaccept').addEventListener('click', () => { if (invite && invite.dir === 'in') { sendJ({ t: 'game-accept', gid: invite.gid }); $('#invaccept').disabled = true; } });
     $('#invno').addEventListener('click', () => {
       if (!invite) return;
@@ -861,6 +1194,10 @@ function mediaEl(md){
       else { if (!invite.gid) return; sendJ({ t: 'game-cancel', gid: invite.gid }); addSys('Game invite cancelled.'); }
       invite = null; invUI();
     });
+    Array.from($('#rpspicks').children).forEach((b, i) => b.addEventListener('click', () => rpsPick(i)));
+    $('#snakebtn').addEventListener('click', () => soloStart('snake')); $('#tetrisbtn').addEventListener('click', () => soloStart('tetris'));
+    $('#soloback').addEventListener('click', soloStop); $('#solorestart').addEventListener('click', () => window.PlinkSolo.restart());
+    $('#tabchat').addEventListener('click', () => setTab('chat')); $('#tabgames').addEventListener('click', () => setTab('games'));
     $('#grematch').addEventListener('click', () => { if (!game || !game.over) return; game.rematchMe = true; sendJ({ t: 'game-rematch', gid: game.gid }); renderGameUI(); });
     $('#gleave').addEventListener('click', () => {
       if (!game) return;

@@ -11,7 +11,7 @@ const EDIT_MS = Number(process.env.EDIT_WINDOW_MS) || 4 * 60 * 1000; // messages
 const EDIT_GRACE = Number(process.env.EDIT_WINDOW_MS) ? 0 : 10000;
 const INVITE_MS = Number(process.env.INVITE_MS) || 45000;
 const PIC_RE = /^(?:[0-9a-f.]{1024}|[0-9a-f.]{100})$/; // 32 x 32 pixel picture (older 10 x 10 ones still accepted), one colour code (0-f) per pixel, "." = empty
-const GAME_TYPES = ['connect4', 'tictactoe', 'pong'];
+const GAME_TYPES = ['connect4', 'tictactoe', 'pong', 'battleship', 'tank', 'rps', 'dots'];
 const RATE_MAX = Number(process.env.RATE_MAX) || 20; // messages per 5 seconds per connection
 
 const server = http.createServer((req, res) => {
@@ -114,17 +114,131 @@ function pongStart(g) {
   g.last = Date.now(); g.timer = setInterval(() => pongTick(g), PONG_TICK);
 }
 
+// ---- battleship: each side's fleet stays on the server until the game is over ----
+const BS_N = 10, BS_FLEET = [5, 4, 3, 3, 2];
+function bsFleet(ships) { // returns [{cells:[...]}] or null when the layout is not a legal fleet
+  if (!Array.isArray(ships) || ships.length !== BS_FLEET.length) return null;
+  const lens = ships.map((x) => x && x.len).sort((a, b) => b - a);
+  if (lens.join() !== BS_FLEET.join()) return null;
+  const used = new Set(), out = [];
+  for (const sh of ships) {
+    if (![sh.x, sh.y, sh.len, sh.dir].every(Number.isInteger) || (sh.dir !== 0 && sh.dir !== 1)) return null;
+    const cells = [];
+    for (let k = 0; k < sh.len; k++) {
+      const x = sh.x + (sh.dir === 0 ? k : 0), y = sh.y + (sh.dir === 1 ? k : 0);
+      if (x < 0 || y < 0 || x >= BS_N || y >= BS_N || used.has(y * BS_N + x)) return null;
+      used.add(y * BS_N + x); cells.push(y * BS_N + x);
+    }
+    out.push({ cells });
+  }
+  return out;
+}
+
+// ---- tank duel: arena 400 x 300, walls, bouncing shots, first to 5 ----
+const TKW = 400, TKH = 300, TANK_R = 11, TANK_SPD = 95, TANK_ROT = 2.8, BUL_SPD = 230, BUL_R = 3, BUL_LIFE = 4, BUL_MAX = 4, BUL_BOUNCES = 3, TANK_TICK = 33;
+const TANK_WIN = Number(process.env.TANK_WIN) || 5;
+const TWALLS = [[190, 125, 20, 50], [80, 50, 16, 80], [304, 170, 16, 80], [130, 200, 90, 14], [180, 86, 90, 14]]; // x, y, w, h (the layout is the same turned upside down)
+const rectHit = (x, y, r, w) => {
+  const cx = clamp(x, w[0], w[0] + w[2]), cy = clamp(y, w[1], w[1] + w[3]), dx = x - cx, dy = y - cy;
+  return dx * dx + dy * dy < r * r || (x >= w[0] && x <= w[0] + w[2] && y >= w[1] && y <= w[1] + w[3]);
+};
+const tankBlocked = (x, y, r) => x < r || y < r || x > TKW - r || y > TKH - r || TWALLS.some((w) => rectHit(x, y, r, w));
+function tankRound(g) {
+  const t = g.tank;
+  t.t = [{ x: 40, y: 150, a: 0, alive: true }, { x: 360, y: 150, a: Math.PI, alive: true }];
+  t.b = []; t.phase = 'serve'; t.until = Date.now() + 1800;
+}
+function tankMsg(g, st, extra) {
+  const t = g.tank, o = { t: 'game-state', gid: g.gid, k: 1, T: t.t.map((x) => [Math.round(x.x * 10) / 10, Math.round(x.y * 10) / 10, Math.round(x.a * 100) / 100, x.alive ? 1 : 0]), B: t.b.map((b) => [Math.round(b.x), Math.round(b.y)]), s: t.s.slice(), st };
+  return extra ? Object.assign(o, extra) : o;
+}
+function tankTick(g) {
+  const t = g.tank, now = Date.now(), dt = Math.min(0.1, (now - g.last) / 1000); g.last = now;
+  const send2 = (o) => { for (const id of [g.ids.R, g.ids.Y]) { const x = byId(id); if (x) send(x.ws, o); } };
+  if (t.phase === 'serve') {
+    if (now >= t.until) { t.phase = 'play'; send2(tankMsg(g, 'play')); }
+    return;
+  }
+  if (t.phase === 'between') {
+    if (now >= t.until) { tankRound(g); send2(tankMsg(g, 'serve', { reset: 1, wait: t.until - now })); }
+    return;
+  }
+  for (let i = 0; i < 2; i++) {
+    const k = t.t[i]; if (!k.alive) continue;
+    if (now - t.inAt[i] > 800) t.m[i] = 0; // the app stopped sending, so the tank stops
+    const m = t.m[i];
+    k.a += ((m & 2 ? 1 : 0) - (m & 1 ? 1 : 0)) * TANK_ROT * dt;
+    const v = ((m & 4 ? 1 : 0) - (m & 8 ? 1 : 0) * 0.6) * TANK_SPD * dt, o = t.t[1 - i];
+    const nx = k.x + Math.cos(k.a) * v, ny = k.y + Math.sin(k.a) * v;
+    if (!tankBlocked(nx, k.y, TANK_R) && Math.hypot(nx - o.x, k.y - o.y) >= TANK_R * 2) k.x = nx;
+    if (!tankBlocked(k.x, ny, TANK_R) && Math.hypot(k.x - o.x, ny - o.y) >= TANK_R * 2) k.y = ny;
+    if (t.n[i] > t.seen[i]) { // a new shot was asked for
+      t.seen[i] = t.n[i];
+      if (t.b.filter((b) => b.o === i).length < BUL_MAX) t.b.push({ o: i, x: k.x + Math.cos(k.a) * (TANK_R + BUL_R + 1), y: k.y + Math.sin(k.a) * (TANK_R + BUL_R + 1), vx: Math.cos(k.a) * BUL_SPD, vy: Math.sin(k.a) * BUL_SPD, age: 0, bn: 0 });
+    }
+  }
+  const killed = [false, false];
+  t.b = t.b.filter((b) => {
+    b.age += dt;
+    if (b.age > BUL_LIFE) return false;
+    const nx = b.x + b.vx * dt, ny = b.y + b.vy * dt;
+    const hx = tankBlocked(nx, b.y, BUL_R), hy = tankBlocked(b.x, ny, BUL_R);
+    if (hx || hy || tankBlocked(nx, ny, BUL_R)) {
+      if (++b.bn > BUL_BOUNCES) return false;
+      if (hx || !hy) b.vx = -b.vx; if (hy || !hx) b.vy = -b.vy;
+    } else { b.x = nx; b.y = ny; }
+    for (let i = 0; i < 2; i++) {
+      const k = t.t[i];
+      if (k.alive && (b.o !== i || b.age > 0.25) && Math.hypot(b.x - k.x, b.y - k.y) < TANK_R + BUL_R) { killed[i] = true; return false; }
+    }
+    return true;
+  });
+  if (killed[0] || killed[1]) {
+    t.t.forEach((k, i) => { if (killed[i]) k.alive = false; });
+    if (killed[0] && !killed[1]) t.s[1]++; else if (killed[1] && !killed[0]) t.s[0]++;
+    let st = 'round', extra = { x: killed.map((v) => (v ? 1 : 0)) };
+    const w = t.s[0] >= TANK_WIN ? 'R' : t.s[1] >= TANK_WIN ? 'Y' : null;
+    if (w) { g.over = true; g.winner = w; st = 'win'; extra.by = w; clearInterval(g.timer); g.timer = null; }
+    else { t.phase = 'between'; t.until = now + 1800; }
+    send2(tankMsg(g, st, extra));
+    return;
+  }
+  send2(tankMsg(g, 'play'));
+}
+function tankStart(g) {
+  clearInterval(g.timer);
+  g.tank = { s: [0, 0], m: [0, 0], n: [0, 0], seen: [0, 0], inAt: [0, 0], t: [], b: [], phase: 'serve', until: 0 };
+  tankRound(g);
+  g.last = Date.now(); g.timer = setInterval(() => tankTick(g), TANK_TICK);
+}
+
+// ---- dots and boxes: 4x4 boxes. edges 0-19 are horizontal (row*4+col), 20-43 vertical (row*5+col). board = 44 edge owners then 16 box owners ----
+const DB_EDGES = 44;
+function dbBoxEdges(b) { const r = Math.floor(b / 4), c = b % 4; return [r * 4 + c, (r + 1) * 4 + c, 20 + r * 5 + c, 20 + r * 5 + c + 1]; }
+function dbAdjBoxes(e) {
+  if (e < 20) { const r = Math.floor(e / 4), c = e % 4, out = []; if (r > 0) out.push((r - 1) * 4 + c); if (r < 4) out.push(r * 4 + c); return out; }
+  const j = e - 20, r = Math.floor(j / 5), c = j % 5, out = []; if (c > 0) out.push(r * 4 + c - 1); if (c < 4) out.push(r * 4 + c); return out;
+}
+const RPS_WIN = 2; // first to 2 round wins
+const rpsBeats = (a, b) => (a - b + 3) % 3 === 1; // 0 rock, 1 paper, 2 scissors: paper beats rock, scissors beat paper, rock beats scissors
+
 function startGame(g, rematch) {
   g.over = false; g.winner = null; g.rematch = new Set();
   g.turn = g.starter;
   if (g.type === 'connect4') g.board = Array(ROWS * COLS).fill('.');
   else if (g.type === 'tictactoe') g.board = Array(9).fill('.');
+  else if (g.type === 'battleship') { g.board = []; g.turn = null; g.bs = { phase: 'place', fleet: { R: null, Y: null }, shots: { R: new Set(), Y: new Set() } }; }
+  else if (g.type === 'tank') { g.board = []; g.turn = null; tankStart(g); }
+  else if (g.type === 'dots') g.board = Array(DB_EDGES + 16).fill('.');
+  else if (g.type === 'rps') { g.board = []; g.turn = null; g.rps = { s: { R: 0, Y: 0 }, pick: { R: null, Y: null } }; }
   else { g.board = []; g.turn = null; pongStart(g); }
   for (const color of ['R', 'Y']) {
     const me = byId(g.ids[color]), opp = byId(g.ids[color === 'R' ? 'Y' : 'R']);
     if (!me || !opp) continue;
     const out = { t: 'game-start', gid: g.gid, game: g.type, you: color, opp: { id: opp.u.id, name: opp.u.name, pic: opp.u.pic }, turn: g.turn, board: boardStr(g), rematch: !!rematch };
     if (g.type === 'pong') out.state = pongState(g);
+    if (g.type === 'tank') out.state = tankMsg(g, 'serve', { wait: g.tank.until - Date.now() });
+    if (g.type === 'battleship') out.fleet = BS_FLEET;
     send(me.ws, out);
   }
 }
@@ -213,6 +327,65 @@ function handleGame(ws, u, m, now) {
       const out = { t: 'game-update', gid: g.gid, board: boardStr(g), last: { i: m.cell }, by: color, turn: g.turn, status };
       if (line) out.line = line;
       for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+    } else if (m.t === 'game-place' && g.type === 'battleship') {
+      const color = colorOf(g, u.id);
+      if (g.over || g.bs.phase !== 'place' || g.bs.fleet[color]) return;
+      const fleet = bsFleet(m.ships);
+      if (!fleet) { send(ws, { t: 'game-place-fail', gid: g.gid }); return; }
+      g.bs.fleet[color] = fleet;
+      send(ws, { t: 'game-placed', gid: g.gid, who: 'you' });
+      const opp = byId(other(g, u.id)); if (opp) send(opp.ws, { t: 'game-placed', gid: g.gid, who: 'opp' });
+      if (g.bs.fleet.R && g.bs.fleet.Y) {
+        g.bs.phase = 'battle'; g.turn = g.starter;
+        for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, { t: 'game-battle', gid: g.gid, turn: g.turn }); }
+      }
+    } else if (m.t === 'game-move' && g.type === 'dots') {
+      const color = colorOf(g, u.id);
+      if (g.over || color !== g.turn || !Number.isInteger(m.edge) || m.edge < 0 || m.edge >= DB_EDGES || g.board[m.edge] !== '.') return;
+      g.board[m.edge] = color;
+      let got = 0;
+      for (const b of dbAdjBoxes(m.edge)) if (g.board[DB_EDGES + b] === '.' && dbBoxEdges(b).every((e) => g.board[e] !== '.')) { g.board[DB_EDGES + b] = color; got++; }
+      const mine = { R: 0, Y: 0 }; for (let b = 0; b < 16; b++) { const o = g.board[DB_EDGES + b]; if (o !== '.') mine[o]++; }
+      let status = 'play', by = color;
+      if (mine.R + mine.Y === 16) { g.over = true; if (mine.R === mine.Y) status = 'draw'; else { status = 'win'; g.winner = mine.R > mine.Y ? 'R' : 'Y'; by = g.winner; } }
+      else if (!got) g.turn = color === 'R' ? 'Y' : 'R';
+      const out = { t: 'game-update', gid: g.gid, board: boardStr(g), last: { i: m.edge }, by, turn: g.turn, status };
+      for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+    } else if (m.t === 'game-move' && g.type === 'rps') {
+      const color = colorOf(g, u.id);
+      if (g.over || ![0, 1, 2].includes(m.pick) || g.rps.pick[color] !== null) return;
+      g.rps.pick[color] = m.pick;
+      send(ws, { t: 'game-rps', gid: g.gid, ev: 'picked', who: 'you' });
+      const opp = byId(other(g, u.id)); if (opp) send(opp.ws, { t: 'game-rps', gid: g.gid, ev: 'picked', who: 'opp' });
+      const pk = g.rps.pick;
+      if (pk.R !== null && pk.Y !== null) {
+        const w = pk.R === pk.Y ? null : rpsBeats(pk.R, pk.Y) ? 'R' : 'Y';
+        if (w) g.rps.s[w]++;
+        let status = 'play';
+        if (w && g.rps.s[w] >= RPS_WIN) { status = 'win'; g.over = true; g.winner = w; }
+        const out = { t: 'game-rps', gid: g.gid, ev: 'reveal', picks: { R: pk.R, Y: pk.Y }, w, s: { R: g.rps.s.R, Y: g.rps.s.Y }, status };
+        g.rps.pick = { R: null, Y: null };
+        for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+      }
+    } else if (m.t === 'game-move' && g.type === 'battleship') {
+      const color = colorOf(g, u.id), foe = color === 'R' ? 'Y' : 'R';
+      if (g.over || g.bs.phase !== 'battle' || color !== g.turn || !Number.isInteger(m.cell) || m.cell < 0 || m.cell >= BS_N * BS_N || g.bs.shots[color].has(m.cell)) return;
+      g.bs.shots[color].add(m.cell);
+      const ship = g.bs.fleet[foe].find((x) => x.cells.includes(m.cell));
+      let res = ship ? 'hit' : 'miss', sunk = null;
+      if (ship && ship.cells.every((c) => g.bs.shots[color].has(c))) { res = 'sunk'; sunk = ship.cells; }
+      let status = 'play';
+      if (g.bs.fleet[foe].every((x) => x.cells.every((c) => g.bs.shots[color].has(c)))) { status = 'win'; g.over = true; g.winner = color; }
+      else g.turn = foe;
+      const out = { t: 'game-update', gid: g.gid, by: color, cell: m.cell, res, turn: g.turn, status };
+      if (sunk) out.ship = sunk;
+      if (status === 'win') out.fleets = { R: g.bs.fleet.R.map((x) => x.cells), Y: g.bs.fleet.Y.map((x) => x.cells) }; // now the layouts can be shown
+      for (const id of [g.ids.R, g.ids.Y]) { const p = byId(id); if (p) send(p.ws, out); }
+    } else if (m.t === 'game-input' && g.type === 'tank') {
+      if (g.over || !g.tank) return;
+      const i = colorOf(g, u.id) === 'R' ? 0 : 1, tk = g.tank;
+      tk.m[i] = (m.m | 0) & 15; tk.inAt[i] = Date.now();
+      if (Number.isInteger(m.n) && m.n > tk.n[i] && m.n - tk.n[i] < 20) tk.n[i] = m.n;
     } else if (m.t === 'game-input' && g.type === 'pong') {
       if (g.over || !g.pong) return;
       const i = colorOf(g, u.id) === 'R' ? 0 : 1;

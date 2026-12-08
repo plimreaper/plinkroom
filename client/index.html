@@ -47,10 +47,10 @@
       <div class="glass" style="padding:10px;display:flex;flex-direction:column;gap:8px">
         <label class="sel" for="mystatus">Status <select id="mystatus"><option value="online">Online</option><option value="away">Away</option><option value="busy">Busy</option></select></label>
         <label class="sel" for="snd"><input id="snd" type="checkbox" checked> Sound</label>
-        <button id="doombtn" type="button" title="Play the first episode of Doom, on your own">Play Doom</button>
       </div>
     </aside>
-    <div id="main">
+    <div id="main" data-tab="chat">
+      <div id="tabs" role="tablist" aria-label="Sections"><button id="tabchat" type="button" role="tab" aria-selected="true" class="on">Chat</button><button id="tabgames" type="button" role="tab" aria-selected="false">Games<span id="gbadge" hidden></span></button></div>
       <div id="callbar" class="glass" hidden>
         <span id="calltxt"></span><span id="calltime"></span>
         <span class="grow"></span>
@@ -65,6 +65,7 @@
         <button id="invno" type="button">Decline</button>
       </div>
       <audio id="remote" autoplay></audio>
+      <div id="chatview">
       <div id="msgs" class="glass" role="log" aria-live="polite"></div>
       <div id="typing" aria-live="polite"></div>
       <div id="conn" aria-live="polite"></div>
@@ -73,12 +74,25 @@
         <div class="row"><button id="nudge" type="button">Nudge</button><button id="attach" type="button">Photo / video</button><button id="drawbtn" type="button">Draw</button><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm" hidden><div id="emo"></div></div>
         <form id="compose" autocomplete="off"><label class="sr" for="text">Message</label><textarea id="text" maxlength="500" placeholder="Type a message... (Enter to send)"></textarea><button class="go" type="submit">Send</button></form>
       </div>
-    </div>
-    <aside id="gamepanel" class="glass" aria-label="Game" hidden>
+      </div>
+      <div id="lobby" class="glass"><h2>Games</h2><p class="note">Multiplayer, invite a friend!</p><div id="lobbygames" role="group" aria-label="Choose a game"></div><div id="lobbybuds" aria-label="Invite someone"></div><h3>Singleplayer</h3><div class="row"><button id="snakebtn" type="button">Snake</button><button id="tetrisbtn" type="button">Tetris</button><button id="doombtn" type="button" title="Play the first episode of Doom, on your own">Doom</button></div></div>
+      <section id="solo" class="glass" aria-label="Singleplayer game" hidden>
+        <div class="ghead"><div class="gtitle"><b id="solotitle"></b><span>Singleplayer</span></div><button id="soloback" type="button">Back</button></div>
+        <div id="soloscore" role="status" aria-live="polite"></div>
+        <canvas id="solocv" width="400" height="400" role="img" aria-label="Game board"></canvas>
+        <div class="row"><button id="solorestart" type="button" class="go">Restart</button></div>
+      </section>
+      <aside id="gamepanel" class="glass" aria-label="Game" hidden>
       <div class="ghead"><span id="gavatar"></span><div class="gtitle"><b id="gtitle">Connect 4</b><span id="gopp"></span></div><button id="gleave" type="button">Leave</button></div>
       <div id="gstatus" role="status" aria-live="polite"></div>
       <div id="board" role="group" aria-label="Connect 4 board"></div>
       <canvas id="pong" width="400" height="300" hidden role="img" aria-label="Pong court"></canvas>
+      <div id="rps" hidden><div id="rpsscore" aria-live="polite"></div><div id="rpsres" role="status" aria-live="polite"></div><div id="rpspicks" class="row" role="group" aria-label="Your pick"><button type="button">Rock</button><button type="button">Paper</button><button type="button">Scissors</button></div></div>
+      <div id="bsctl" hidden>
+        <div id="bstray" role="group" aria-label="Your ships"></div>
+        <div class="row"><button id="bsrot" type="button" title="Turn the ship (R)">Rotate</button><button id="bsrand" type="button">Random</button><button id="bsready" type="button" class="go">Ready</button></div>
+      </div>
+      <div id="bsmine" hidden><span>Your fleet</span><div id="board2" role="group" aria-label="Your fleet"></div></div>
       <div class="row grow-row"><button id="grematch" type="button" class="go" hidden>Rematch</button></div>
       <div id="gchatwrap">
         <div id="gchatlog" role="log" aria-live="polite" aria-label="Game chat, only you and your opponent"></div>
@@ -86,6 +100,7 @@
         <div id="gemo"></div>
       </div>
     </aside>
+    </div>
   </section>
 </div>
 
@@ -122,7 +137,7 @@
       </section>
       <section>
         <h3>Look</h3>
-        <label class="setrow" for="theme"><span>Theme</span><select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option><option value="beans">Beans</option><option value="sunset">Sunset</option></select></label>
+        <label class="setrow" for="theme"><span>Theme</span><select id="theme"><option value="aqua">Aqua</option><option value="glacier">Glacier</option><option value="eco">Eco</option><option value="dorfic">Dorfic</option><option value="galaxy">Galaxy</option><option value="obsidian">Obsidian</option><option value="blossom">Blossom</option><option value="beans">Beans</option><option value="sunset">Sunset</option><option value="lavender">Lavender</option><option value="cherry">Cherry</option><option value="lemonade">Lemonade</option><option value="deepsea">Deep Sea</option><option value="silver">Silver</option><option value="aero">Aero</option></select></label>
       </section>
       <section>
         <h3>Sound</h3>
@@ -167,5 +182,6 @@
   </div>
 </div>
 <script src="art.js"></script>
+<script src="solo.js"></script>
 <script src="renderer.js"></script>
 </body></html>
